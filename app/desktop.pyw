@@ -97,20 +97,25 @@ def _apply_dwm_round() -> None:
 
         def _do():
             global _HWND
-            _HWND = int(native.Handle.ToInt32())
-            native.BackColor = Color.Black
-            margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
-            ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(_HWND, ctypes.byref(margins))
-            none = ctypes.c_int(1)  # DWMSBT_NONE: no Mica/acrylic backdrop behind the glass
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(_HWND, 38, ctypes.byref(none), 4)
-            dont_round = ctypes.c_int(1)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(_HWND, 33, ctypes.byref(dont_round), 4)
-            r = (ctypes.c_int * 4)()
-            ctypes.windll.user32.GetWindowRect(_HWND, ctypes.byref(r))
-            _log(f"transparency applied rect={list(r)} screen={_screen_size()} dpi={ctypes.windll.user32.GetDpiForSystem()}")
+            try:
+                _HWND = int(native.Handle.ToInt32())
+                native.BackColor = Color.Black
+                margins = (ctypes.c_int * 4)(-1, -1, -1, -1)
+                ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(_HWND, ctypes.byref(margins))
+                none = ctypes.c_int(1)  # DWMSBT_NONE: no Mica/acrylic backdrop behind the glass
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(_HWND, 38, ctypes.byref(none), 4)
+                dont_round = ctypes.c_int(1)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(_HWND, 33, ctypes.byref(dont_round), 4)
+                r = (ctypes.c_int * 4)()
+                ctypes.windll.user32.GetWindowRect(_HWND, ctypes.byref(r))
+                _log(f"transparency applied rect={list(r)} screen={_screen_size()} dpi={ctypes.windll.user32.GetDpiForSystem()}")
+            except Exception as exc:
+                _log(f"transparency apply failed: {exc}")
 
         if native.InvokeRequired:
-            native.Invoke(Action(_do))
+            # Fire-and-forget: a blocking Invoke here can wedge callers for as
+            # long as the GUI thread is busy (for example during close handling).
+            native.BeginInvoke(Action(_do))
         else:
             _do()
     except Exception as exc:
@@ -243,7 +248,8 @@ class MimiWindowAPI:
         if mode in ("orb", "pill", "hud", "studio"):
             return self.set_window_mode(mode)
         if _WIN is not None:
-            _WIN.show()
+            if not self._visible:
+                _WIN.show()
             self._visible = True
             _apply_dwm_round()
         return {"visible": True, "mode": self._mode}
@@ -270,7 +276,8 @@ class MimiWindowAPI:
             x = max(12, (sw - w) // 2)
             y = 6
             _WIN.on_top = True
-            _WIN.show()
+            if not self._visible:
+                _WIN.show()
             _animate_window_to(w, h, x, y, 0.41)
         else:
             w, h = _mode_size("studio")
@@ -278,7 +285,8 @@ class MimiWindowAPI:
             y = max(20, (sh - h) // 2)
             cfg = server.load_config()
             _WIN.on_top = bool(cfg.get("always_on_top", True))
-            _WIN.show()
+            if not self._visible:
+                _WIN.show()
             _animate_window_to(w, h, x, y, 0.41)
         self._visible = True
         _apply_dwm_round()
@@ -288,8 +296,20 @@ class MimiWindowAPI:
 
     def quit_app(self) -> None:
         global _QUITTING
+        if _QUITTING:
+            return
         _QUITTING = True
-        server.on_power_suspend()
+        # Hide instantly and guarantee exit: quit must never wait on memory
+        # consolidation (an LLM call) or a wedged window destroy.
+        try:
+            if _WIN is not None:
+                _WIN.hide()
+        except Exception:
+            pass
+        _exit_timer = threading.Timer(2.5, lambda: os._exit(0))
+        _exit_timer.daemon = True
+        _exit_timer.start()
+        threading.Thread(target=server.on_power_suspend, daemon=True).start()
         server.stop_speaking()
         server.OVERLAY.clear()
         try:
@@ -518,10 +538,17 @@ def main() -> None:
         _WIN = win
 
         def _on_closing():
+            # pywebview semantics (platforms/winforms.py on_closing):
+            # Event.set() returns should_cancel=True when a handler returns
+            # False, and the window then aborts the close. So: quitting must
+            # return True (allow), minimize-to-orb must return False (cancel
+            # the real close after morphing to the orb).
+            # The morph itself runs on a side thread: doing window operations
+            # synchronously inside FormClosing can wedge the GUI thread.
             if _QUITTING:
-                return False
-            api.minimize_to_top_pill()
-            return True
+                return True
+            threading.Thread(target=api.minimize_to_top_pill, daemon=True).start()
+            return False
 
         win.events.closing += _on_closing
         win.events.shown += _apply_dwm_round

@@ -147,6 +147,7 @@ _REC_ACTIVE = False
 _REC_FRAMES: list[np.ndarray] = []
 _REC_STREAM = None
 _PARTIAL_THREAD: threading.Thread | None = None
+_PARTIAL_CACHE: dict[str, Any] = {"text": "", "end": 0, "start": 0}
 
 _CHAT_HISTORY: list[dict[str, str]] = []
 _WINDOW_API: Any = None
@@ -435,13 +436,37 @@ def speak_text(text: str, voice: str | None = None, speed: float | None = None) 
             avail = k.get_voices()
             use_voice = v if v in avail else ("af_heart" if "af_heart" in avail else sorted(avail)[0])
             emit_event("VOICE", "Speaking…", state="speaking")
-            samples, sr = k.create(clean[:1200], voice=use_voice, speed=spd, lang="en-us")
-            if _SPEAK_STOP.is_set():
-                return
-            sf.write(str(AUDIO_DIR / "last-reply.wav"), samples, sr)
-            sd.play(samples, sr)
-            sd.wait()
-            emit_event("VOICE", "Ready", state="idle")
+            # Sentence-streamed speech: the first sentence plays as soon as it is
+            # synthesized instead of waiting for the whole reply to render.
+            import re as _re
+
+            parts = [p.strip() for p in _re.split(r"(?<=[.!?])\s+", clean[:1200]) if p.strip()]
+            chunks: list[str] = []
+            buf = ""
+            for part in parts:
+                buf = f"{buf} {part}".strip()
+                if len(buf.split()) >= 10:
+                    chunks.append(buf)
+                    buf = ""
+            if buf:
+                chunks.append(buf)
+            if not chunks:
+                chunks = [clean[:1200]]
+            played: list = []
+            sr = 24000
+            for chunk in chunks:
+                if _SPEAK_STOP.is_set():
+                    return
+                samples, sr = k.create(chunk, voice=use_voice, speed=spd, lang="en-us")
+                if _SPEAK_STOP.is_set():
+                    return
+                played.append(np.asarray(samples, dtype=np.float32))
+                sd.play(samples, sr)
+                sd.wait()
+            if played and not _SPEAK_STOP.is_set():
+                sf.write(str(AUDIO_DIR / "last-reply.wav"), np.concatenate(played), sr)
+            if not _SPEAK_STOP.is_set():
+                emit_event("VOICE", "Ready", state="idle")
         except Exception as exc:
             emit_event("ERROR", friendly_error(exc, "speaking"), state="idle")
             emit_event("VOICE", "I could not speak that out loud, but the text is on screen.", state="idle")
@@ -547,13 +572,13 @@ def _partial_loop() -> None:
         total = sum(len(f) for f in frames)
         if total < 16000 * 1.2:
             continue
-        # Bound the cost: transcribe the most recent 20 seconds.
+        # Bound the cost: transcribe the most recent 16 seconds.
         window = []
         acc = 0
         for f in reversed(frames):
             window.append(f)
             acc += len(f)
-            if acc >= 16000 * 20:
+            if acc >= 16000 * 16:
                 break
         window.reverse()
         try:
@@ -562,6 +587,9 @@ def _partial_loop() -> None:
         except Exception:
             continue
         text = text.strip()
+        _PARTIAL_CACHE["text"] = text
+        _PARTIAL_CACHE["end"] = total
+        _PARTIAL_CACHE["start"] = total - acc
         if text and text != last_text:
             last_text = text
             emit_event("TRANSCRIPT_PARTIAL", text, state="listening")
@@ -572,6 +600,7 @@ def start_recording() -> str:
     import sounddevice as sd
 
     stop_speaking()
+    _PARTIAL_CACHE.update({"text": "", "end": 0, "start": 0})
     with _REC_LOCK:
         if _REC_ACTIVE:
             return "already_recording"
@@ -627,11 +656,21 @@ def stop_recording(auto_send: bool = False) -> str:
         return ""
     cfg = load_config()
     emit_event("STT", "Listening back...", state="thinking")
-    try:
-        text = _transcribe_frames(frames, cfg.get("stt_engine", "whisper.cpp"), "mic-raw.wav")
-    except Exception as exc:
-        emit_event("ERROR", friendly_error(exc, "listening back"), state="idle")
-        return ""
+    # Fast path: if the last live partial already covered this utterance from
+    # the start and almost to the end, reuse it instead of transcribing again.
+    total_samples = sum(len(f) for f in frames)
+    if (
+        _PARTIAL_CACHE.get("text")
+        and _PARTIAL_CACHE.get("start", 1) == 0
+        and total_samples - int(_PARTIAL_CACHE.get("end", 0)) <= 24000
+    ):
+        text = str(_PARTIAL_CACHE["text"])
+    else:
+        try:
+            text = _transcribe_frames(frames, cfg.get("stt_engine", "whisper.cpp"), "mic-raw.wav")
+        except Exception as exc:
+            emit_event("ERROR", friendly_error(exc, "listening back"), state="idle")
+            return ""
 
     low = text.lower().strip(" .!?,")
     if CONFIRM_BROKER._pending and low:

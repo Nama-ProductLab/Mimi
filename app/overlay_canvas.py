@@ -448,6 +448,24 @@ class ScreenOverlay:
                 self._dirty = False
 
             if active:
+                # Idle skip: a settled orb over static items never changes pixels,
+                # so do not repaint it. This frees the CPU for whisper and chat.
+                _busy = orb_snap and orb_snap.get("state") in ("acting", "thinking", "confirm")
+                _animating = any((now - it.get("born", now)) < DUR_FAST_MAX + 0.01 or (it["expires"] - now) < DUR_EXIT + 0.02 or it["kind"] == "ripple" for it in items_snap)
+                _orb_settled = (
+                    orb_snap
+                    and math.hypot(orb_snap.get("vx", 0), orb_snap.get("vy", 0)) < 2.0
+                    and abs(orb_snap.get("alpha", 1.0) - orb_snap.get("ta", 1.0)) < 0.01
+                )
+                _sig = (
+                    (round(orb_snap["x"]), round(orb_snap["y"]), orb_snap.get("state"), orb_snap.get("label"))
+                    if orb_snap else None,
+                    tuple(id(it) for it in items_snap),
+                )
+                if _orb_settled and not _busy and not _animating and getattr(self, "_frame_sig", None) == _sig and shown:
+                    time.sleep(0.03)
+                    continue
+                self._frame_sig = _sig
                 try:
                     self._render_frame(orb_snap, items_snap, now)
                 except Exception as exc:  # never let one bad frame kill the cursor thread
@@ -455,7 +473,7 @@ class ScreenOverlay:
                 if not shown:
                     user32.ShowWindow(self._hwnd, SW_SHOWNOACTIVATE)
                     shown = True
-                time.sleep(0.008)
+                time.sleep(0.012)
             else:
                 if shown:
                     user32.ShowWindow(self._hwnd, SW_HIDE)
@@ -547,6 +565,50 @@ class ScreenOverlay:
                     tx += ww
             ty += lh
         self._paste(img, patch, px - pad, py - pad)
+
+    def _orb_sprite(self, col: tuple[int, int, int], S: int, osc: float):
+        """Pre-rendered halo and sphere sprites, cached per color and size.
+
+        Rendering these from scratch every frame cost about 40ms. Now they are
+        drawn once (supersampled, then downscaled) and pasted per frame.
+        """
+        cache = getattr(self, "_sprite_cache", None)
+        if cache is None:
+            cache = self._sprite_cache = {}
+        key = (col, S)
+        if key in cache:
+            return cache[key]
+        ss = 2
+        big = S * ss
+        c = big // 2
+        halo_big = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(halo_big)
+        for k in range(10, 0, -1):
+            rr = int((20 + k * 3.0) * osc * ss)
+            hd.ellipse((c - rr, c - rr, c + rr, c + rr), fill=(*col, int(4 + (10 - k) * 2.6)))
+        halo = halo_big.filter(ImageFilter.GaussianBlur(5 * ss // 2)).resize((S, S), Image.LANCZOS)
+
+        sphere_big = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sphere_big)
+        R = max(6 * ss, int(19 * osc * ss))
+        sd.ellipse((c - R, c - R, c + R, c + R), fill=(*[int(v * 0.62) for v in col], 255))
+        steps = 16
+        for i in range(steps):
+            t = i / steps
+            rr = int(R * (1 - t * 0.9))
+            cx2 = c - int(t * 7 * ss)
+            cy2 = c - int(t * 8 * ss)
+            mix = t ** 1.5
+            cc = tuple(int(col[j] * (1 - mix) + 255 * mix) for j in range(3))
+            sd.ellipse((cx2 - rr, cy2 - rr, cx2 + rr, cy2 + rr), fill=(*cc, 255))
+        sd.ellipse((c - R, c - R, c + R, c + R), outline=(255, 255, 255, 235), width=int(2 * ss))
+        sd.ellipse((c - int(9 * osc * ss), c - int(13 * osc * ss), c - int(3 * osc * ss), c - int(8 * osc * ss)), fill=(255, 255, 255, 200))
+        sphere = sphere_big.resize((S, S), Image.LANCZOS)
+
+        if len(cache) > 6:
+            cache.clear()
+        cache[key] = (halo, sphere)
+        return halo, sphere
 
     def _render_frame(self, orb: dict[str, Any] | None, items: list[dict[str, Any]], now: float) -> None:
         # Static annotations stay calm and steady (Astryx: continuous loops are
@@ -684,34 +746,26 @@ class ScreenOverlay:
             busy = orb.get("state") in ("acting", "thinking", "confirm")
             pulse = 1.0 + (0.05 * math.sin(now * 2 * math.pi / DUR_SLOW) if busy else 0.0)  # --duration-slow loop, busy only
             speed = math.hypot(orb.get("vx", 0), orb.get("vy", 0))
-            def halo(d, ss):
-                c = S * ss // 2
-                for k in range(12, 0, -1):
-                    rr = int((20 + k * 3.0) * osc * pulse * ss)
-                    d.ellipse((c - rr, c - rr, c + rr, c + rr), fill=(*col, int(4 + (12 - k) * 2.2)))
-            self._aa(img, ox - S // 2, oy - S // 2, S, S, halo, ss=2, blur=5)
-            def sphere(d, ss):
-                c = S * ss // 2
-                R = max(6 * ss, int(19 * osc * ss))
-                d.ellipse((c - R, c - R, c + R, c + R), fill=(*[int(v * 0.62) for v in col], 255))
-                steps = 22
-                for i in range(steps):
-                    t = i / steps
-                    rr = int(R * (1 - t * 0.9))
-                    cx2 = c - int(t * 7 * ss)
-                    cy2 = c - int(t * 8 * ss)
-                    mix = t ** 1.5
-                    cc = tuple(int(col[j] * (1 - mix) + 255 * mix) for j in range(3))
-                    d.ellipse((cx2 - rr, cy2 - rr, cx2 + rr, cy2 + rr), fill=(*cc, 255))
-                d.ellipse((c - R, c - R, c + R, c + R), outline=(255, 255, 255, 235), width=int(2 * ss))
-                d.ellipse((c - int(9 * osc * ss), c - int(13 * osc * ss), c - int(3 * osc * ss), c - int(8 * osc * ss)), fill=(255, 255, 255, 200))
-                if orb.get("state") in ("acting", "thinking") or speed > 120:
-                    for k in range(3):
-                        a = now * 2.6 + k * 2.094
-                        sx, sy = c + math.cos(a) * 31 * osc * ss, c + math.sin(a) * 31 * osc * ss
-                        rr = (3.2 - k * 0.7) * ss
-                        d.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=(*col, 235))
-            self._aa(img, ox - S // 2, oy - S // 2, S, S, sphere, ss=3)
+            halo_sprite, sphere_sprite = self._orb_sprite(col, S, osc)
+
+            def _paste_scaled(sprite, scale):
+                if abs(scale - 1.0) < 0.005:
+                    self._paste(img, sprite, ox - S // 2, oy - S // 2)
+                else:
+                    ns = max(8, int(S * scale))
+                    self._paste(img, sprite.resize((ns, ns), Image.LANCZOS), ox - ns // 2, oy - ns // 2)
+
+            _paste_scaled(halo_sprite, pulse)
+            _paste_scaled(sphere_sprite, 1.0 + (pulse - 1.0) * 0.3)
+            if orb.get("state") in ("acting", "thinking") or speed > 120:
+                # Orbiting sparks are cheap direct dots on the frame.
+                od = ImageDraw.Draw(img)
+                for k in range(3):
+                    a = now * 2.6 + k * 2.094
+                    sx = ox + math.cos(a) * 31 * osc
+                    sy = oy + math.sin(a) * 31 * osc
+                    rr = 3.2 - k * 0.7
+                    od.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=(*col, int(235 * self._fa)))
             if orb.get("label"):
                 self._draw_pill(img, ox + 34, oy - 17, orb["label"], col, flip_left_of=ox - 34)
         self._fa = 1.0
