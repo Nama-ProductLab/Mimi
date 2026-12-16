@@ -22,6 +22,66 @@
   word-break: break-word;
   margin: 0;
 }
+
+/* Scroll reveal: sections rise in once when they enter the viewport.
+   Hidden state only applies once JS arms it (html.reveal-armed), so content
+   is never stuck invisible if the observer is late or unavailable. */
+[data-reveal] {
+  transition:
+    opacity var(--duration-medium, 0.41s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1)),
+    transform var(--duration-medium, 0.41s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1));
+}
+html.reveal-armed [data-reveal] {
+  opacity: 0;
+  transform: translateY(20px);
+}
+html.reveal-armed [data-reveal].in {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Feature cards lift gently on hover (fast token, standard easing, no overshoot). */
+.card-hover {
+  transition: transform var(--duration-fast-max, 0.23s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1));
+}
+.card-hover:hover {
+  transform: translateY(-4px);
+}
+
+/* Overlay playground stage */
+.playground {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-container, 12px);
+  border: 1px solid var(--color-border, #e3e8f0);
+  background:
+    linear-gradient(180deg, var(--color-background-surface, #ffffff), var(--color-background-muted, #f1f4f9));
+  overflow: hidden;
+  touch-action: none;
+}
+.playground svg, .playground canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.playground canvas { cursor: crosshair; z-index: 3; }
+.playground svg { z-index: 2; }
+.mark-draw {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: markDraw var(--duration-medium, 0.41s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1)) forwards;
+}
+.mark-fade {
+  opacity: 0;
+  animation: markFade var(--duration-fast-max, 0.23s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1)) forwards;
+}
+@keyframes markDraw { to { stroke-dashoffset: 0; } }
+@keyframes markFade { to { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .morph-stage, .orb-float { animation: none; }
+  .morph-stage, .orb-float, .mark-draw, .mark-fade { animation: none; }
+  .mark-draw { stroke-dashoffset: 0; }
+  html.reveal-armed [data-reveal] { opacity: 1; transform: none; transition: none; }
 }
