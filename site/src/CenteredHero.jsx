@@ -39,10 +39,10 @@ function OrbMock() {
 
 function PillMock({onApprove, onCancel}) {
   return (
-    <Card elevation="med" maxWidth={460}>
+    <Card elevation="med" width="100%" maxWidth={500}>
       <VStack gap={3}>
         <HStack gap={2}>
-          <img src="./mimi-256.png" alt="" width="28" height="28" />
+          <img src="./mimi-256.png" alt="" width="32" height="32" style={{flexShrink: 0}} />
           <VStack gap={0}>
             <Text weight="semibold">Mimi</Text>
             <Text type="supporting" color="secondary">Ready</Text>
@@ -357,24 +357,24 @@ export default function CenteredHero() {
                         <SegmentedControlItem value="pill" label="Pill" />
                         <SegmentedControlItem value="studio" label="Studio" />
                       </SegmentedControl>
-                      <div className="morph-stage" key={mode} style={{width: '100%', display: 'flex', justifyContent: 'center'}}>
+                      <div className="morph-stage" key={mode} style={{width: '100%', minHeight: 340, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
                         {mode === 'orb' && <OrbMock />}
                         {mode === 'pill' && (
                           <PillMock onApprove={() => setMode('studio')} onCancel={() => setMode('orb')} />
                         )}
                         {mode === 'studio' && <StudioMock onSend={() => setMode('pill')} />}
                       </div>
-                      <HStack gap={3}>
+                      <VStack gap={2} hAlign="center">
                         <Button
                           label={auto ? 'Auto morph on' : 'Auto morph'}
                           size="sm"
-                          variant={auto ? 'primary' : 'ghost'}
+                          variant={auto ? 'primary' : 'secondary'}
                           onClick={() => setAuto((a) => !a)}
                         />
-                        <Text type="supporting" color="secondary">
+                        <Text type="supporting" color="secondary" justify="center">
                           One orb shrinks, grows, and expands for the job at hand.
                         </Text>
-                      </HStack>
+                      </VStack>
                     </VStack>
                   </Card>
                 </div>
