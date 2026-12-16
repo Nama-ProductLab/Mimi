@@ -37,17 +37,54 @@ function setAccent(color) {
   }
 }
 
+function fitOrbWindow() {
+  if (state.mode !== "orb") return;
+  requestAnimationFrame(() => {
+    if (state.mode !== "orb") return;
+    const shell = $("#orb-shell");
+    if (!shell) return;
+    const s = orbScale();
+    const need = Math.round(Math.min(320 * s, Math.max(115 * s, shell.scrollHeight + 18)));
+    window.pywebview?.api?.resize_orb?.(Math.round(300 * s), need);
+  });
+}
+
 function setOrb(st, label) {
   const s = st || "idle";
   $$(".orb").forEach((o) => (o.dataset.state = s));
   if (label !== undefined) {
-    $("#status-text").textContent = label;
-    $("#pill-thought").textContent = label;
-    const cap = $("#orb-caption");
-    const busy = s !== "idle" && label;
-    cap.textContent = busy ? label : "";
-    cap.classList.toggle("hidden", !busy);
-    $("#capsule-text").textContent = label;
+    // Throttle status text: thought events can arrive in showers. Coalesce to
+    // one visible update per 220ms, always keeping the latest words.
+    if (label === setOrb._lastLabel && s === setOrb._lastState) return;
+    const now = Date.now();
+    const apply = () => {
+      setOrb._lastLabel = label;
+      setOrb._lastState = s;
+      setOrb._lastAt = Date.now();
+      $("#status-text").textContent = label;
+      $("#pill-thought").textContent = label;
+      const cap = $("#orb-caption");
+      const busy = s !== "idle" && label;
+      cap.textContent = busy ? label : "";
+      cap.classList.toggle("hidden", !busy);
+      $("#capsule-text").textContent = label;
+      fitOrbWindow();
+    };
+    if (now - (setOrb._lastAt || 0) < 220) {
+      setOrb._pending = [s, label];
+      if (!setOrb._timer) {
+        setOrb._timer = setTimeout(() => {
+          setOrb._timer = 0;
+          if (setOrb._pending) {
+            const [ps, pl] = setOrb._pending;
+            setOrb._pending = null;
+            setOrb(ps, pl);
+          }
+        }, 220);
+      }
+      return;
+    }
+    apply();
   }
   updateCapsule(s);
   $("#btn-mute").classList.toggle("hidden", s !== "speaking");
@@ -596,6 +633,16 @@ function connectEvents() {
         syncPillDrawerSize();
         return;
       }
+      if (ev.kind === "TRANSCRIPT_PARTIAL" && ev.label) {
+        if (state.recording || state._listening) {
+          const pi = $("#pill-input");
+          if (pi) pi.value = ev.label;
+          const si = $("#prompt-input");
+          if (si) { si.value = ev.label; autoGrow(si); }
+        }
+        return;
+      }
+      if (ev.kind === "STT") state._listening = ev.state === "listening";
       setOrb(ev.state, ev.label || "Ready");
     } catch {}
   };
@@ -906,7 +953,11 @@ function wireUI() {
     toast("Copied MCP config");
   };
 
-  $("#btn-quit").onclick = () => window.pywebview?.api?.quit_app?.();
+  const quitMimi = () => window.pywebview?.api?.quit_app?.();
+  for (const sel of ["#btn-quit", "#btn-quit-pill", "#btn-quit-studio"]) {
+    const b = $(sel);
+    if (b) b.onclick = quitMimi;
+  }
 }
 
 (async () => {

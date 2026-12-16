@@ -84,7 +84,7 @@ body.mode-pill .shell, body.mode-orb .shell, body.mode-orb .pill-shell, body.mod
 .pill-info { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
 .pill-name { font-weight: 600; font-size: 13px; line-height: 1.3; padding-bottom: 1px; }
 .pill-thought { font-size: 12px; line-height: 1.4; padding: 1px 0 2px; color: var(--muted); white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.pill-controls { display: flex; align-items: center; gap: 4px; }
+.pill-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
 .pill-drawer { flex: 1; overflow-y: auto; padding: 8px 14px 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 /* Cloudy word balloon for action confirmations: drops from the pill bar,
@@ -314,7 +314,7 @@ body.mode-orb .orb-shell { display: flex; }
 .orb[data-state="thinking"] .orb-spark, .orb[data-state="acting"] .orb-spark { opacity: .9; animation: orbit 2.6s linear infinite; }
 .orb[data-state="thinking"] .orb-spark.s2, .orb[data-state="acting"] .orb-spark.s2 { animation-duration: 3.4s; animation-delay: -1s; width: 4px; height: 4px; }
 .orb[data-state="thinking"] .orb-spark.s3, .orb[data-state="acting"] .orb-spark.s3 { animation-duration: 4.2s; animation-delay: -2s; width: 3px; height: 3px; }
-.orb-caption { max-width: calc(250px * var(--orb-scale)); margin-top: -4px; padding: 6px 14px; border-radius: 18px; font-size: 12px; line-height: 1.4; color: var(--text); background: rgba(255,255,255,0.92); box-shadow: 0 4px 18px rgba(15,23,42,0.14), 0 0 18px color-mix(in srgb, var(--accent) 14%, transparent); white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: center; animation: grow var(--dur-fast-max) var(--ease-std); }
+.orb-caption { max-width: calc(260px * var(--orb-scale)); margin-top: -4px; padding: 6px 14px; border-radius: 18px; font-size: 12px; line-height: 1.45; color: var(--text); background: rgba(255,255,255,0.92); box-shadow: 0 4px 18px rgba(15,23,42,0.14), 0 0 18px color-mix(in srgb, var(--accent) 14%, transparent); white-space: normal; overflow-wrap: break-word; text-align: center; animation: grow var(--dur-fast-max) var(--ease-std); }
 @keyframes floaty { 0%,100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
 @keyframes ringOut { 0% { transform: scale(.85); opacity: .8; } 100% { transform: scale(1.5); opacity: 0; } }
 @keyframes orbit { 0% { transform: rotate(0deg) translateX(52px); } 100% { transform: rotate(360deg) translateX(52px); } }

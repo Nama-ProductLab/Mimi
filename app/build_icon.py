@@ -1,6 +1,6 @@
 """Generate a floating unboxed Jony Ive white-silver-blue abstract orb icon (D:\\Alex\\assets\\alex.ico)."""
 import pathlib
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
@@ -43,12 +43,25 @@ def make_icon() -> pathlib.Path:
     d.ellipse((100, 74, 146, 108), fill=(255, 255, 255, 225))
     d.ellipse((150, 148, 168, 166), fill=(255, 255, 255, 160))
 
+    sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
+    # Legacy Alex orb stays as it was.
+    img.save(ASSETS / "alex-256.png")
+    img.save(ASSETS / "alex.ico", format="ICO", sizes=sizes)
+
+    # Mimi gets its own mark: the same sphere with a bold M at its heart, so the
+    # shortcut icon is unmistakably Mimi and never mistaken for the old Alex.
+    mimi = img.copy()
+    md = ImageDraw.Draw(mimi)
+    try:
+        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", 116)
+    except Exception:
+        font = ImageFont.load_default()
+    md.text((size / 2, size / 2 + 8), "M", font=font, fill=(37, 99, 235, 245), anchor="mm", stroke_width=5, stroke_fill=(255, 255, 255, 230))
+
     ico = ASSETS / "mimi.ico"
     png = ASSETS / "mimi-256.png"
-    img.save(png)
-    img.save(ico, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
-    img.save(ASSETS / "alex-256.png")
-    img.save(ASSETS / "alex.ico", format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
+    mimi.save(png)
+    mimi.save(ico, format="ICO", sizes=sizes)
     return ico
 
 

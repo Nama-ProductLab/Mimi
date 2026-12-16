@@ -323,49 +323,53 @@ def _hotkey_loop(api: MimiWindowAPI) -> None:
     ptt_started = False
 
     while not _QUITTING:
-        time.sleep(0.03)
-        cfg = server.load_config()
-        hmode = cfg.get("hotkey_mode", "hybrid")
-        if hmode == "off":
-            was_down = False
-            ptt_started = False
-            continue
-        hkey = cfg.get("hotkey_key", "ralt")
-        pressed = _is_hotkey_down(hkey)
-
-        if pressed and not was_down:
-            was_down = True
-            down_at = time.time()
-            ptt_started = False
-            if hmode == "hold_to_talk":
-                ptt_started = True
-                if not api._visible:
-                    api.show_window("orb")
-                server.start_recording()
-
-        elif pressed and was_down:
-            if hmode == "hybrid" and not ptt_started and (time.time() - down_at) >= 0.26:
-                ptt_started = True
-                if not api._visible:
-                    api.show_window("orb")
-                server.start_recording()
-
-        elif not pressed and was_down:
-            was_down = False
-            if ptt_started:
+        try:
+            time.sleep(0.03)
+            cfg = server.load_config()
+            hmode = cfg.get("hotkey_mode", "hybrid")
+            if hmode == "off":
+                was_down = False
                 ptt_started = False
-                try:
-                    server.stop_recording(auto_send=True)
-                except Exception as exc:
-                    server.emit_event("STT", f"Voice error: {exc}", state="idle")
-            elif hmode in ("tap_toggle", "hybrid"):
-                if not api._visible:
-                    api.show_window("orb")
-                elif api._mode == "studio":
-                    api.set_window_mode("orb")
-                else:
-                    api.set_window_mode("studio")
+                continue
+            hkey = cfg.get("hotkey_key", "ralt")
+            pressed = _is_hotkey_down(hkey)
 
+            if pressed and not was_down:
+                was_down = True
+                down_at = time.time()
+                ptt_started = False
+                if hmode == "hold_to_talk":
+                    ptt_started = True
+                    if not api._visible:
+                        api.show_window("orb")
+                    server.start_recording()
+            elif pressed and was_down:
+                if hmode == "hybrid" and not ptt_started and (time.time() - down_at) >= 0.26:
+                    ptt_started = True
+                    if not api._visible:
+                        api.show_window("orb")
+                    server.start_recording()
+            elif not pressed and was_down:
+                was_down = False
+                if ptt_started:
+                    ptt_started = False
+                    server.stop_recording(auto_send=True)
+                elif hmode in ("tap_toggle", "hybrid"):
+                    if not api._visible:
+                        api.show_window("orb")
+                    elif api._mode == "studio":
+                        api.set_window_mode("orb")
+                    else:
+                        api.set_window_mode("studio")
+        except Exception as exc:
+            # Voice must never die silently: log it and keep the loop alive.
+            try:
+                _log(f"hotkey loop error (recovered): {exc}")
+            except Exception:
+                pass
+            was_down = False
+            ptt_started = False
+            time.sleep(0.1)
 
 def _power_monitor_loop() -> None:
     """Listen for Windows lid-close/sleep (PBT_APMSUSPEND) and wake (PBT_APMRESUMEAUTOMATIC)."""

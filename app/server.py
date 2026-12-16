@@ -146,6 +146,7 @@ _REC_LOCK = threading.Lock()
 _REC_ACTIVE = False
 _REC_FRAMES: list[np.ndarray] = []
 _REC_STREAM = None
+_PARTIAL_THREAD: threading.Thread | None = None
 
 _CHAT_HISTORY: list[dict[str, str]] = []
 _WINDOW_API: Any = None
@@ -521,8 +522,53 @@ def transcribe_wav(wav_path: pathlib.Path, engine: str = "whisper.cpp") -> str:
     return "" if out in ("[BLANK_AUDIO]", "(blank audio)") else out
 
 
+def _transcribe_frames(frames: list, engine: str, wav_name: str = "mic-partial.wav") -> str:
+    """Write frames to a wav and transcribe. Used live (partials) and on stop."""
+    import soundfile as sf
+
+    if not frames:
+        return ""
+    audio = np.concatenate(frames, axis=0)
+    wav_path = AUDIO_DIR / wav_name
+    sf.write(str(wav_path), audio, 16000, subtype="PCM_16")
+    return transcribe_wav(wav_path, engine)
+
+
+def _partial_loop() -> None:
+    """While recording, transcribe the recent audio about once a second and
+    stream TRANSCRIPT_PARTIAL events so words appear live as you speak."""
+    last_text = ""
+    while _REC_ACTIVE:
+        time.sleep(0.9)
+        if not _REC_ACTIVE:
+            break
+        with _REC_LOCK:
+            frames = list(_REC_FRAMES)
+        total = sum(len(f) for f in frames)
+        if total < 16000 * 1.2:
+            continue
+        # Bound the cost: transcribe the most recent 20 seconds.
+        window = []
+        acc = 0
+        for f in reversed(frames):
+            window.append(f)
+            acc += len(f)
+            if acc >= 16000 * 20:
+                break
+        window.reverse()
+        try:
+            cfg = load_config()
+            text = _transcribe_frames(window, cfg.get("stt_engine", "whisper.cpp"))
+        except Exception:
+            continue
+        text = text.strip()
+        if text and text != last_text:
+            last_text = text
+            emit_event("TRANSCRIPT_PARTIAL", text, state="listening")
+
+
 def start_recording() -> str:
-    global _REC_ACTIVE, _REC_FRAMES, _REC_STREAM
+    global _REC_ACTIVE, _REC_FRAMES, _REC_STREAM, _PARTIAL_THREAD
     import sounddevice as sd
 
     stop_speaking()
@@ -530,39 +576,62 @@ def start_recording() -> str:
         if _REC_ACTIVE:
             return "already_recording"
         _REC_FRAMES = []
-        _REC_ACTIVE = True
 
         def _cb(indata, frames, time_info, status):
             if _REC_ACTIVE:
                 _REC_FRAMES.append(indata.copy())
 
-        _REC_STREAM = sd.InputStream(samplerate=16000, channels=1, dtype="float32", callback=_cb)
-        _REC_STREAM.start()
+        stream = None
+        try:
+            stream = sd.InputStream(samplerate=16000, channels=1, dtype="float32", callback=_cb)
+            stream.start()
+        except Exception as exc:
+            # Never leave _REC_ACTIVE stuck: voice must work again next press.
+            _REC_ACTIVE = False
+            _REC_STREAM = None
+            _REC_FRAMES = []
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+            emit_event("ERROR", friendly_error(exc, "listening"), state="idle")
+            return "error"
+        _REC_STREAM = stream
+        _REC_ACTIVE = True
     emit_event("STT", "Listening…", state="listening")
+    _PARTIAL_THREAD = threading.Thread(target=_partial_loop, daemon=True)
+    _PARTIAL_THREAD.start()
     return "recording"
 
 
 def stop_recording(auto_send: bool = False) -> str:
-    global _REC_ACTIVE, _REC_STREAM
-    import soundfile as sf
-
+    global _REC_ACTIVE, _REC_STREAM, _REC_FRAMES
     with _REC_LOCK:
         if not _REC_ACTIVE:
             return ""
         _REC_ACTIVE = False
-        if _REC_STREAM is not None:
-            _REC_STREAM.stop()
-            _REC_STREAM.close()
-            _REC_STREAM = None
-        if not _REC_FRAMES:
-            emit_event("STT", "Ready", state="idle")
-            return ""
-        audio = np.concatenate(_REC_FRAMES, axis=0)
-    wav_path = AUDIO_DIR / "mic-raw.wav"
-    sf.write(str(wav_path), audio, 16000, subtype="PCM_16")
+        stream, _REC_STREAM = _REC_STREAM, None
+        frames, _REC_FRAMES = _REC_FRAMES, []
+    if stream is not None:
+        try:
+            stream.stop()
+        except Exception:
+            pass
+        try:
+            stream.close()
+        except Exception:
+            pass
+    if not frames:
+        emit_event("STT", "Ready", state="idle")
+        return ""
     cfg = load_config()
     emit_event("STT", "Listening back...", state="thinking")
-    text = transcribe_wav(wav_path, cfg.get("stt_engine", "whisper.cpp"))
+    try:
+        text = _transcribe_frames(frames, cfg.get("stt_engine", "whisper.cpp"), "mic-raw.wav")
+    except Exception as exc:
+        emit_event("ERROR", friendly_error(exc, "listening back"), state="idle")
+        return ""
 
     low = text.lower().strip(" .!?,")
     if CONFIRM_BROKER._pending and low:
@@ -676,7 +745,11 @@ def home() -> HTMLResponse:
     index = STATIC_DIR / "index.html"
     if not index.exists():
         return HTMLResponse("<h1>Missing static/index.html</h1>", status_code=500)
-    return HTMLResponse(index.read_text(encoding="utf-8"))
+    # WebView2 aggressively caches; never serve a stale shell after an update.
+    return HTMLResponse(
+        index.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache", "Expires": "0"},
+    )
 
 
 @app.get("/api/status")
