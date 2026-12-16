@@ -1,0 +1,387 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mimi</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="mode-studio">
+
+  <!-- FLOATING ORB (default minimized state): click to grow into the tray -->
+  <div id="orb-shell" class="orb-shell pywebview-drag-region">
+    <button id="orb-hero" class="orb-hero" title="Open Mimi">
+      <span class="orb xl" data-state="idle">
+        <span class="orb-glow"></span>
+        <span class="orb-ring r1"></span>
+        <span class="orb-ring r2"></span>
+        <span class="orb-sphere"></span>
+        <span class="orb-spark s1"></span>
+        <span class="orb-spark s2"></span>
+        <span class="orb-spark s3"></span>
+      </span>
+    </button>
+    <div id="orb-caption" class="orb-caption hidden"></div>
+  </div>
+
+  <!-- SMALL TRAY (click the orb): quick ask, live thoughts, confirmations -->
+  <div id="pill-shell" class="pill-shell">
+    <div class="pill-bar pywebview-drag-region">
+      <button id="pill-orb-btn" class="pill-orb-btn" title="Back to orb">
+        <span class="orb sm" data-state="idle">
+          <span class="orb-glow"></span>
+          <span class="orb-sphere"></span>
+        </span>
+      </button>
+      <div class="pill-info" id="pill-info-tap">
+        <span id="pill-name" class="pill-name">Mimi</span>
+        <span id="pill-thought" class="pill-thought">Ready</span>
+      </div>
+      <div class="pill-controls">
+        <button id="pill-mic" class="ico-btn sm" title="Speak">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
+        <button id="pill-stop" class="ico-btn sm hidden" title="Stop action">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+        <button id="pill-collapse" class="ico-btn sm" title="Shrink to orb">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 12h12"/></svg>
+        </button>
+        <button id="pill-expand" class="ico-btn sm" title="Open Studio">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="pill-inputrow">
+      <input id="pill-input" type="text" placeholder="Ask or tell me to do something" autocomplete="off" spellcheck="false">
+      <button id="pill-send" class="pill-send" title="Send">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+    <div id="pill-drawer" class="pill-drawer hidden">
+      <div id="pill-confirm" class="confirm-box hidden">
+        <div class="confirm-label" id="confirm-text">Confirm action?</div>
+        <div class="confirm-btns">
+          <button id="btn-confirm-yes" class="primary-btn sm">Approve</button>
+          <button id="btn-confirm-no" class="ghost-btn sm">Cancel</button>
+        </div>
+      </div>
+      <div id="pill-genui" class="genui-box hidden"></div>
+      <div id="pill-reply" class="pill-reply hidden"></div>
+    </div>
+  </div>
+
+  <!-- STUDIO WORKSPACE -->
+  <div id="studio-shell" class="shell">
+    <header class="topbar pywebview-drag-region">
+      <div class="brand">
+        <span class="orb sm" data-state="idle">
+          <span class="orb-glow"></span>
+          <span class="orb-sphere"></span>
+        </span>
+        <span id="brand-name" class="brand-name">Mimi</span>
+        <span id="status-text" class="status-text">Ready</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-settings" class="ico-btn" title="Settings, Skills, Memory & MCP">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>
+        </button>
+        <button id="btn-to-pill" class="ico-btn" title="Minimize to Top Orb">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 12h12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="messages" class="messages">
+      <div class="empty-state">
+        <div class="orb lg" data-state="idle">
+          <span class="orb-glow"></span>
+          <span class="orb-sphere"></span>
+        </div>
+        <h1 id="empty-title">Hi, I'm Mimi</h1>
+        <p class="subtitle">Hold <span id="hint-key">Right Alt</span> anywhere to speak. Ask me to draw, teach, brainstorm, or drive on screen.</p>
+      </div>
+    </main>
+
+    <footer class="composer-wrap">
+      <div class="composer">
+        <button id="btn-mic" class="pill-ico" title="Speak">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
+
+        <textarea id="prompt-input" rows="1" placeholder="Ask, brainstorm, or tell Mimi what to do..."></textarea>
+
+        <button id="btn-act" class="mode-chip" title="Toggle Act / Draw / Teach mode">Act</button>
+        <button id="btn-deep" class="mode-chip" title="Toggle Deep Reasoning (qwen3:4b)">Deep</button>
+        <button id="btn-sight" class="pill-ico" title="Attach screen sight">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/></svg>
+        </button>
+
+        <button id="btn-mute" class="pill-ico hidden" title="Mute">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/></svg>
+        </button>
+
+        <button id="btn-send" class="send-btn" title="Send">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- NATURAL 3-STEP ONBOARDING -->
+  <div id="onboard-backdrop" class="backdrop hidden">
+    <section class="sheet onboard-card" role="dialog" aria-label="Welcome Setup">
+      <div class="ob-top">
+        <div class="ob-dots">
+          <span class="ob-dot active" data-step="1"></span>
+          <span class="ob-dot" data-step="2"></span>
+          <span class="ob-dot" data-step="3"></span>
+        </div>
+        <button id="ob-exit" class="ghost-btn sm" title="Exit Setup">Skip Setup</button>
+      </div>
+
+      <div class="onboard-orb-wrap">
+        <div class="orb lg" data-state="idle">
+          <span class="orb-glow"></span>
+          <span class="orb-sphere"></span>
+        </div>
+      </div>
+
+      <!-- Step 1: Name -->
+      <div id="ob-step-1" class="ob-step">
+        <p class="ob-say">Hey, I live right here on your laptop, offline and all yours. What should I call you?</p>
+        <input id="ob-user-name" class="ob-line-input" type="text" placeholder="Your name">
+        <div class="ob-rename-row">
+          <span class="hint">And you can call me</span>
+          <input id="ob-name" class="ob-inline-name" type="text" value="Mimi">
+        </div>
+        <div class="ob-legal">
+          By continuing you agree to <button id="btn-open-terms-ob" class="link-btn" type="button">Nama Labs Local Terms &amp; Privacy</button>
+        </div>
+        <div class="ob-foot">
+          <button id="ob-next-1" class="primary-btn">Continue</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Glow & Voice -->
+      <div id="ob-step-2" class="ob-step hidden">
+        <p id="ob-greet-2" class="ob-say">Nice to meet you. Pick a glow and tap a voice to hear me.</p>
+        <div id="ob-swatches" class="swatches center">
+          <button class="swatch active" data-color="#2563EB" style="--sw:#2563EB" title="Electric Blue"></button>
+          <button class="swatch" data-color="#7C3AED" style="--sw:#7C3AED" title="Violet"></button>
+          <button class="swatch" data-color="#E11D48" style="--sw:#E11D48" title="Rose"></button>
+          <button class="swatch" data-color="#059669" style="--sw:#059669" title="Emerald"></button>
+          <button class="swatch" data-color="#0F172A" style="--sw:#0F172A" title="Graphite"></button>
+        </div>
+        <div id="ob-voice-pills" class="voice-pills">
+          <button class="v-pill active" data-voice="af_heart">Warm (af_heart)</button>
+          <button class="v-pill" data-voice="af_sky">Bright (af_sky)</button>
+          <button class="v-pill" data-voice="am_michael">Calm (am_michael)</button>
+          <button class="v-pill" data-voice="bm_george">Classic (bm_george)</button>
+        </div>
+        <div class="ob-foot between">
+          <button id="ob-back-2" class="ghost-btn">Back</button>
+          <button id="ob-next-2" class="primary-btn">Next</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Memory Seed -->
+      <div id="ob-step-3" class="ob-step hidden">
+        <p class="ob-say">What are you focused on right now? I'll keep it in memory across sessions.</p>
+        <div class="focus-chips">
+          <button class="f-chip" data-focus="Building software and shipping projects">Coding &amp; Building</button>
+          <button class="f-chip" data-focus="Research, studying, and organizing notes">Research &amp; Notes</button>
+          <button class="f-chip" data-focus="Daily planning and staying productive">Productivity</button>
+        </div>
+        <textarea id="ob-focus" class="ob-focus-input" rows="2" placeholder="Or type your own focus..."></textarea>
+        <div class="ob-foot between">
+          <button id="ob-back-3" class="ghost-btn">Back</button>
+          <div class="row">
+            <button id="ob-skip-3" class="ghost-btn">Skip</button>
+            <button id="ob-finish" class="primary-btn">Start</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- TABBED SETTINGS SHEET -->
+  <div id="settings-backdrop" class="backdrop hidden">
+    <section class="sheet wide" role="dialog" aria-label="Settings">
+      <div class="sheet-head">
+        <h2>Settings</h2>
+        <div class="sheet-actions">
+          <button id="btn-clear-chat" class="ghost-btn">New Chat</button>
+          <button id="btn-close-settings" class="ico-btn" title="Close">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stabs">
+        <button class="stab active" data-stab="identity">Identity &amp; Voice</button>
+        <button class="stab" data-stab="models">Models &amp; Endpoint</button>
+        <button class="stab" data-stab="permits">Skills &amp; Permits</button>
+        <button class="stab" data-stab="memory">Memory &amp; Sleep</button>
+        <button class="stab" data-stab="mcp">MCP &amp; IDEs</button>
+      </div>
+
+      <div class="sheet-body">
+        <div id="stab-identity" class="spane active">
+          <div class="grid-2">
+            <label class="field"><span>Assistant Name</span><input id="cfg-name" type="text" value="Mimi"></label>
+            <div class="field">
+              <span>Accent Glow</span>
+              <div class="swatches">
+                <button class="swatch" data-color="#2563EB" style="--sw:#2563EB"></button>
+                <button class="swatch" data-color="#7C3AED" style="--sw:#7C3AED"></button>
+                <button class="swatch" data-color="#E11D48" style="--sw:#E11D48"></button>
+                <button class="swatch" data-color="#059669" style="--sw:#059669"></button>
+                <button class="swatch" data-color="#0F172A" style="--sw:#0F172A"></button>
+              </div>
+            </div>
+            <label class="field">
+              <span>Global Hotkey</span>
+              <select id="cfg-hotkey-key">
+                <option value="ralt">Right Alt</option>
+                <option value="lalt">Left Alt</option>
+                <option value="alt_a">Alt + A</option>
+                <option value="alt_space">Alt + Space</option>
+                <option value="f8">F8</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Action Confirmations</span>
+              <select id="cfg-confirm">
+                <option value="sensitive">Sensitive actions (voice or click)</option>
+                <option value="all">Every action</option>
+                <option value="none">Autonomous (no confirm)</option>
+              </select>
+            </label>
+            <label class="field"><span>Voice (Kokoro)</span><select id="cfg-voice"></select></label>
+            <label class="field"><span>Speed <em id="val-speed">1.04x</em></span><input id="cfg-speed" type="range" min="0.8" max="1.35" step="0.05" value="1.04"></label>
+          </div>
+          <label class="field">
+            <span>Speech-to-Text</span>
+            <select id="cfg-stt">
+              <option value="whisper.cpp">whisper.cpp (English, fast)</option>
+              <option value="sherpa-sw-en">Sherpa Whisper (Swahili + English)</option>
+            </select>
+          </label>
+          <label class="check"><input id="cfg-autospeak" type="checkbox"> Speak replies &amp; confirmations aloud</label>
+          <label class="field"><span>System Instructions</span><textarea id="cfg-prompt" rows="2"></textarea></label>
+          <div class="row space">
+            <button id="btn-open-terms-cfg" class="link-btn" type="button">Nama Labs Terms &amp; Privacy</button>
+            <button id="btn-rerun-onboard" class="link-btn" type="button">Run Setup Again</button>
+          </div>
+        </div>
+
+        <div id="stab-models" class="spane">
+          <div class="grid-2">
+            <label class="field"><span>Fast Chat Model</span><select id="cfg-model"></select></label>
+            <label class="field"><span>Deep Reasoning &amp; Agent</span><select id="cfg-deep-model"></select></label>
+          </div>
+          <label class="field"><span>Screen Vision Model</span><select id="cfg-vision-model"></select></label>
+          <div class="row">
+            <input id="pull-name" type="text" placeholder="Pull Ollama model (e.g. qwen3:4b, qwen2.5:3b)">
+            <button id="btn-pull" class="ghost-btn">Pull</button>
+          </div>
+          <div id="pull-status" class="hint"></div>
+          <hr class="sep">
+          <label class="field"><span>Optional External OpenAI-Compatible Base URL (leave blank for $0 local Ollama)</span><input id="cfg-custom-ep" type="text" placeholder="https://openrouter.ai/api/v1"></label>
+          <label class="field"><span>Optional External API Key</span><input id="cfg-custom-key" type="password" placeholder="sk-..."></label>
+          <div id="sys-info" class="hint"></div>
+        </div>
+
+        <div id="stab-permits" class="spane">
+          <div class="group">
+            <h3>Permissions</h3>
+            <label class="check"><input id="perm-internet" type="checkbox"> Internet Access (web search &amp; page fetch)</label>
+            <label class="check"><input id="perm-ui" type="checkbox"> Screen UI Control (Orb cursor, click, type, hotkeys)</label>
+            <label class="check"><input id="perm-shell" type="checkbox"> Shell Commands (runs PowerShell with confirmation)</label>
+            <label class="check"><input id="perm-sight" type="checkbox"> Screen Sight (local captures via mss)</label>
+            <label class="check"><input id="perm-mem" type="checkbox"> Memory Write (save facts &amp; learned workflows)</label>
+          </div>
+          <hr class="sep">
+          <div class="group">
+            <h3>Installed Skills</h3>
+            <div id="skills-list" class="skills-list"></div>
+            <div class="row">
+              <input id="new-skill-name" type="text" placeholder="new-skill.md">
+              <button id="btn-add-skill" class="ghost-btn">Add Skill</button>
+            </div>
+            <textarea id="new-skill-body" rows="2" placeholder="Skill instructions for Mimi..."></textarea>
+          </div>
+        </div>
+
+        <div id="stab-memory" class="spane">
+          <div class="mem-summary" id="mem-summary">Loading memory state...</div>
+          <div class="row">
+            <button id="btn-consolidate" class="ghost-btn">Sleep Consolidate Now</button>
+            <label class="check"><input id="cfg-memory" type="checkbox"> Auto-recall RAG memory</label>
+          </div>
+          <hr class="sep">
+          <div class="row">
+            <input id="cfg-obsidian" type="text" placeholder="Optional Obsidian Vault path (e.g. D:\Notes\MyVault)">
+          </div>
+          <div class="row">
+            <input id="note-title" type="text" placeholder="Add memory note title">
+            <label class="ghost-btn">Upload (.txt/.md/.pdf)<input id="file-upload" type="file" accept=".txt,.md,.pdf" hidden></label>
+          </div>
+          <textarea id="note-body" rows="2" placeholder="Teach Mimi a preference, fact, or workflow..."></textarea>
+          <div class="row space">
+            <button id="btn-save-note" class="ghost-btn">Save Note</button>
+            <input id="wake-task-goal" type="text" placeholder="Queue task for laptop wake..." style="flex:1">
+            <button id="btn-queue-wake" class="ghost-btn">Queue</button>
+          </div>
+          <p class="hint">Sleeping Memory auto-consolidates while idle, before Windows sleep/lid-close, and on wake.</p>
+        </div>
+
+        <div id="stab-mcp" class="spane">
+          <label class="field"><span>Local OpenAI-Compatible Endpoint (for IDEs / Agents)</span><input id="mcp-openai-url" type="text" readonly></label>
+          <label class="field">
+            <span>MCP Server Config (Claude Code / Antigravity / Cursor)</span>
+            <textarea id="mcp-json-box" rows="7" readonly style="font-family:Consolas,monospace;font-size:12px;"></textarea>
+          </label>
+          <div class="row space">
+            <button id="btn-copy-mcp" class="ghost-btn">Copy MCP JSON</button>
+            <span class="hint">Tools: recall, remember, speak, queue_task, overlay_note</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-foot">
+        <button id="btn-quit" class="ghost-btn danger">Quit</button>
+        <button id="btn-save-cfg" class="primary-btn">Save</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- NAMA LABS TERMS & PRIVACY MODAL -->
+  <div id="terms-backdrop" class="backdrop hidden">
+    <section class="sheet" role="dialog" aria-label="Nama Labs Terms and Privacy">
+      <div class="sheet-head">
+        <h2>Terms &amp; Privacy by Nama Labs</h2>
+        <button id="btn-close-terms" class="ico-btn" title="Close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body legal-body">
+        <p><strong>1. Local-First Privacy:</strong> Mimi runs models, voice synthesis, speech recognition, screen captures, and vector memory directly on your computer. Your data is never uploaded unless you turn on <em>Internet Access</em> or enter a custom external API endpoint.</p>
+        <p><strong>2. Permits &amp; Safety Gates:</strong> Screen UI control, shell commands, and web lookups are governed by your Permits in Settings. Sensitive actions pause for your confirmation by voice or click.</p>
+        <p><strong>3. Control &amp; Deletion:</strong> You own all local notes, outputs, and memories under <code>data/</code> and can wipe or export them at any time.</p>
+        <p><strong>4. Attribution:</strong> Crafted by <strong>Nama Labs</strong> (Odyssey LLC). Provided as-is under the MIT License for personal productivity and desktop assistance.</p>
+      </div>
+      <div class="sheet-foot">
+        <span class="hint">Nama Labs Local Software</span>
+        <button id="btn-accept-terms" class="primary-btn">Close</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
+

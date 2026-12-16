@@ -1,0 +1,16 @@
+venv/
+.uv-cache/
+.uv-python/
+.pip-cache/
+models/
+data/
+logs/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+config/.env
+config/mimi.json
+config/alex.json
+env.ps1
