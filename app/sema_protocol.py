@@ -1,10 +1,17 @@
-"""sema_protocol.py -- Zamadam Supportive Sema Protocol (System 0 + System 1 Neural Gen) for Swahili.
+"""sema_protocol.py -- Zamadam bridge for Swahili support.
 
-Reference: Project Zamadam (E:\\Repo\\shared\\ZAMADAM-SYS1-ARCHITECTURE.md) & Sema-Kesho.
-- System 0 (Rust FST): Persistent `sema_cc.exe serve` JSONL daemon (sidecar slot shield,
-  ASR phonetic drug/unit rescue, 9-slot Swahili morphology & concord synthesis).
-- System 1 (Sema-Sys1 Nano 62.8M ORT 4-bit): Calibrated non-autoregressive encoder with
-  RLCD temperature scaling and Split Conformal prediction sets C(x).
+Zamadam is a cutting-edge reimagination of Sema, developed by Nama Research
+Lab. This bridge is optional: when the local Swahili sidecar and nano
+classifier are configured (see config/.env), Swahili and bilingual turns get
+extra grounding so names, numbers, and clinical terms stay intact. When they
+are absent, everything quietly falls back to the main brain.
+
+Configuration (all optional, set in config/.env):
+- SEMA_EXE: path to the local sidecar executable.
+- SEMA_DIR: folder holding the sidecar executable (sema_sidecar.exe).
+- SEMA_NANO_DIR: folder holding the nano classifier ONNX model files.
+- SEMA_NANO_MODEL: nano model filename inside SEMA_NANO_DIR.
+- SEMA_NANO_CALIBRATION: calibration filename inside SEMA_NANO_DIR.
 """
 from __future__ import annotations
 
@@ -21,9 +28,11 @@ import numpy as np
 
 CREATE_NO_WINDOW = 0x08000000
 
-SEMA_KESHO_DIR = pathlib.Path(os.getenv("SEMA_KESHO_DIR", r"E:\Repo\mine\orgs\Nama-ResearchLab\Sema-Kesho"))
-SEMA_CC_EXE = SEMA_KESHO_DIR / "target" / "release" / "sema_cc.exe"
-NANO_DIR = SEMA_KESHO_DIR / "experiments" / "exp-005-sys1" / "colab_nano_out"
+SEMA_DIR = pathlib.Path(os.getenv("SEMA_DIR", ""))
+SIDECAR_EXE = pathlib.Path(os.getenv("SEMA_EXE", "") or SEMA_DIR / "sema_sidecar.exe")
+NANO_DIR = pathlib.Path(os.getenv("SEMA_NANO_DIR", ""))
+NANO_MODEL_NAME = os.getenv("SEMA_NANO_MODEL", "nano_int4_ort.onnx")
+NANO_CALIBRATION_NAME = os.getenv("SEMA_NANO_CALIBRATION", "calibration.json")
 
 _SW_HINTS = {
     "habari", "vipi", "mambo", "poa", "sawa", "asante", "karibu", "tafadhali", "naomba",
@@ -42,8 +51,8 @@ def looks_swahili(text: str) -> bool:
     return bool(re.search(r"\b(ni|u|a|tu|m|wa)(na|li|ta|me|ki)(?=[a-z]{2,})", text.lower()))
 
 
-class SemaDaemon:
-    """Thread-safe persistent JSONL client wrapping `sema_cc.exe serve`."""
+class SidecarDaemon:
+    """Thread-safe persistent JSONL client for the optional local sidecar."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -51,13 +60,13 @@ class SemaDaemon:
 
     @property
     def available(self) -> bool:
-        return SEMA_CC_EXE.is_file()
+        return SIDECAR_EXE.is_file()
 
     def _ensure(self) -> subprocess.Popen:
         if self._proc is None or self._proc.poll() is not None:
             self._proc = subprocess.Popen(
-                [str(SEMA_CC_EXE), "serve"],
-                cwd=str(SEMA_KESHO_DIR),
+                [str(SIDECAR_EXE), "serve"],
+                cwd=str(SIDECAR_EXE.parent),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -70,7 +79,7 @@ class SemaDaemon:
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.available:
-            return {"ok": False, "error": "sema_cc.exe not found"}
+            return {"ok": False, "error": "sidecar not found"}
         with self._lock:
             try:
                 proc = self._ensure()
@@ -80,15 +89,15 @@ class SemaDaemon:
                 line = proc.stdout.readline()
                 if not line:
                     self._proc = None
-                    return {"ok": False, "error": "sema_cc closed"}
+                    return {"ok": False, "error": "sidecar closed"}
                 return json.loads(line)
             except Exception as exc:
                 self._proc = None
                 return {"ok": False, "error": str(exc)}
 
 
-class SemaSys1Nano:
-    """Calibrated 62.8M 4-bit ONNX System-1 Neural Gen encoder with RLCD & Split Conformal."""
+class NanoClassifier:
+    """Optional local nano ONNX classifier for Swahili grounding heads."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -100,7 +109,7 @@ class SemaSys1Nano:
 
     @property
     def available(self) -> bool:
-        return (NANO_DIR / "sema_sys1_nano_int4_ort.onnx").is_file() and (NANO_DIR / "tokenizer" / "tokenizer.json").is_file()
+        return (NANO_DIR / NANO_MODEL_NAME).is_file() and (NANO_DIR / "tokenizer" / "tokenizer.json").is_file()
 
     def _ensure(self) -> bool:
         if self._sess is not None:
@@ -115,12 +124,12 @@ class SemaSys1Nano:
 
             self._tok = Tokenizer.from_file(str(NANO_DIR / "tokenizer" / "tokenizer.json"))
             self._vocabs = json.loads((NANO_DIR / "label_vocabs.json").read_text(encoding="utf-8"))
-            self._cal = json.loads((NANO_DIR / "calibration_conformal.json").read_text(encoding="utf-8"))
+            self._cal = json.loads((NANO_DIR / NANO_CALIBRATION_NAME).read_text(encoding="utf-8"))
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = 2
             opts.inter_op_num_threads = 1
             self._sess = ort.InferenceSession(
-                str(NANO_DIR / "sema_sys1_nano_int4_ort.onnx"),
+                str(NANO_DIR / NANO_MODEL_NAME),
                 sess_options=opts,
                 providers=["CPUExecutionProvider"],
             )
@@ -129,7 +138,7 @@ class SemaSys1Nano:
 
     def classify(self, text: str, max_len: int = 48) -> dict[str, Any]:
         if not self._ensure():
-            return {"ok": False, "error": "Sema-Sys1 Nano ONNX not found"}
+            return {"ok": False, "error": "nano classifier not found"}
         t0 = time.perf_counter()
         enc = self._tok.encode(text)
         ids = np.zeros((1, max_len), dtype=np.int64)
@@ -159,7 +168,7 @@ class SemaSys1Nano:
             top_i = int(np.argmax(probs))
             top_p = float(probs[top_i])
 
-            # Split conformal set at alpha=0.05: keep labels with p >= 1 - q_hat (or top-k within threshold)
+            # Prediction set from the calibration file: keep labels within the calibrated threshold.
             q_hat = (
                 ((heads_cal.get(head) or {}).get("split_conformal") or {}).get("0.05") or {}
             ).get("q_hat")
@@ -169,30 +178,30 @@ class SemaSys1Nano:
             preds[head] = {
                 "label": vocab[top_i],
                 "conf": round(top_p, 4),
-                "conformal_set": c_set[:3],
+                "prediction_set": c_set[:3],
             }
         return preds
 
 
 class SemaBridge:
-    """Unified Supportive Sema Protocol: System 0 (Rust) + System 1 (Nano 62.8M) + Sidecar."""
+    """Optional Zamadam bridge: local sidecar plus nano classifier for Swahili turns."""
 
     def __init__(self) -> None:
-        self.sys0 = SemaDaemon()
-        self.sys1 = SemaSys1Nano()
+        self.sys0 = SidecarDaemon()
+        self.sys1 = NanoClassifier()
 
     def status(self) -> dict[str, Any]:
         ping = self.sys0.call({"cmd": "ping"}) if self.sys0.available else {"ok": False}
         return {
-            "protocol": "Zamadam Sema System-0 / System-1 Neural Gen",
+            "protocol": "Zamadam supportive Sema protocol",
             "sys0_available": self.sys0.available,
             "sys0_ping": ping,
             "sys1_available": self.sys1.available,
-            "sys1_model": "Sema-Sys1 Nano 62.8M (ORT 4-bit)",
+            "sys1_model": "nano neural classifier (ONNX, optional)",
         }
 
     def prepare_context(self, text: str) -> dict[str, Any]:
-        """Run System 0 sidecar/morph + System 1 calibrated prediction for Swahili/bilingual input."""
+        """Run the optional sidecar and nano classifier for Swahili/bilingual input."""
         sidecar = self.sys0.call({"cmd": "sidecar", "text": text}) if self.sys0.available else {}
         sc_data = sidecar.get("data") if isinstance(sidecar.get("data"), dict) else {}
         probe = f"Analyze Kiswahili/bilingual input: '{text}'"
@@ -209,8 +218,8 @@ class SemaBridge:
             s = sys1.get("subject", {})
             t = sys1.get("tense", {})
             hints.append(
-                f"Sema-Sys1 Nano ({sys1.get('latency_ms')}ms): mode={m.get('label')} ({m.get('conf')}), "
-                f"pos={p.get('label')}, subject={s.get('label')}, tense={t.get('label')}, |C(x)|={len(m.get('conformal_set', []))}"
+                f"Neural grounding ({sys1.get('latency_ms')}ms): mode={m.get('label')} ({m.get('conf')}), "
+                f"pos={p.get('label')}, subject={s.get('label')}, tense={t.get('label')}, set_size={len(m.get('prediction_set', []))}"
             )
         return {
             "sidecar": sc_data,

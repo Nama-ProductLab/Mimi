@@ -37,8 +37,10 @@ def main() -> None:
     env = dict(os.environ)
     env["MIMI_ROOT"] = str(root)
     env["ALEX_ROOT"] = str(root)
-    env.setdefault("SEMA_SHARED", r"E:\Repo\shared")
-    env.setdefault("OLLAMA_MODELS", r"E:\Repo\shared\models\ollama")
+    _shared = root / "shared"
+    if _shared.exists():
+        env.setdefault("SEMA_SHARED", str(_shared))
+        env.setdefault("OLLAMA_MODELS", str(_shared / "models" / "ollama"))
     env.setdefault("HF_HOME", str(root / "models" / "hf"))
     env.setdefault("FASTEMBED_CACHE_PATH", str(root / "models" / "fastembed"))
 

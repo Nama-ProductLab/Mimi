@@ -21,6 +21,8 @@ from typing import Any, Callable
 
 import httpx
 
+import llm_provider
+
 user32 = ctypes.windll.user32
 
 # Win32 SendInput structs for mouse/keyboard
@@ -163,14 +165,15 @@ class ConfirmationBroker:
         self._lock = threading.Lock()
         self._pending: dict[str, dict[str, Any]] = {}
 
-    def request(self, action_text: str, timeout: float = 45.0, emit_fn: Callable | None = None, speak_fn: Callable | None = None, voice_enabled: bool = False) -> bool:
+    def request(self, action_text: str, timeout: float = 45.0, emit_fn: Callable | None = None, speak_fn: Callable | None = None, voice_enabled: bool = False, display_text: str | None = None) -> bool:
         cid = uuid.uuid4().hex[:8]
         ev = threading.Event()
-        entry = {"event": ev, "approved": False, "action": action_text}
+        shown = display_text or action_text
+        entry = {"event": ev, "approved": False, "action": shown}
         with self._lock:
             self._pending[cid] = entry
         if emit_fn:
-            emit_fn("CONFIRM", action_text, state="confirm", meta={"confirm_id": cid, "action": action_text})
+            emit_fn("CONFIRM", shown, state="confirm", meta={"confirm_id": cid, "action": shown})
         if voice_enabled and speak_fn:
             speak_fn(f"Should I {action_text}?")
         ok = ev.wait(timeout=timeout)
@@ -262,6 +265,7 @@ def run_agent_task(
         '1) Tool step: {"thought":"short live status","tool":"<name>","args":{...}}\n'
         '2) Final answer: {"thought":"done","answer":"concise reply","genui":{"title":"...","html":"..."}(optional)}\n\n'
         "Available tools:\n"
+        'Drawing notes: every drawing tool also accepts an optional \"color\" (blue, violet, teal, orange, pink, green, red, amber or #hex). Use DIFFERENT colours for different things (red for warnings, green for done, a new colour per teaching step). Labels and text support **bold**, *italic* and `code`.\n'
         '- inspect_ui: {}  (reads foreground window & clickable control coordinates)\n'
         '- highlight: {"x":int,"y":int,"w":int,"h":int,"label":str}  (draws highlight + label on screen)\n'
         '- draw: {"shape":"circle|arrow|stroke|step","x":int,"y":int,"x2":int,"y2":int,"r":int,"num":int,"points":[[x,y],...],"label":str}  (draws freehand strokes, circles, arrows, or numbered teaching steps)\n'
@@ -295,20 +299,16 @@ def run_agent_task(
             overlay.clear()
             return {"answer": "Stopped.", "steps": steps_done}
 
-        emit_fn("THOUGHT", f"Reasoning ({model})…", state="thinking")
-        r = httpx.post(
-            f"{host}/api/chat",
-            json={
-                "model": model,
-                "messages": history,
-                "stream": False,
-                "keep_alive": "20m",
-                "options": {"temperature": 0.25, "num_ctx": 3072, "num_predict": 320, "num_thread": 4},
-            },
+        emit_fn("THOUGHT", "Thinking...", state="thinking")
+        raw = llm_provider.chat_once(
+            cfg,
+            history,
+            local_model=model,
+            temperature=0.25,
+            max_tokens=900,
             timeout=120.0,
+            emit_fn=emit_fn,
         )
-        r.raise_for_status()
-        raw = (r.json().get("message") or {}).get("content", "")
         parsed = _extract_json(raw)
         if not parsed:
             overlay.clear()
@@ -335,7 +335,7 @@ def run_agent_task(
         elif tool == "highlight":
             x, y, w, h = int(args.get("x", 100)), int(args.get("y", 100)), int(args.get("w", 120)), int(args.get("h", 40))
             overlay.glide_orb(x + w // 2, y + h // 2, state="acting", label=str(args.get("label", "")))
-            overlay.add_highlight(x, y, w, h, label=str(args.get("label", "")), ttl=10.0)
+            overlay.add_highlight(x, y, w, h, label=str(args.get("label", "")), ttl=10.0, color=args.get("color"))
             obs = {"ok": True}
         elif tool == "draw":
             shape = str(args.get("shape", "circle"))
@@ -344,23 +344,23 @@ def run_agent_task(
                 pts = args["points"]
                 if pts:
                     overlay.glide_orb(int(pts[0][0]), int(pts[0][1]), state="acting", label=lbl)
-                overlay.add_stroke(pts, label=lbl, ttl=12.0)
+                overlay.add_stroke(pts, label=lbl, ttl=12.0, color=args.get("color"))
             elif shape == "arrow":
                 x1, y1 = int(args.get("x", 100)), int(args.get("y", 100))
                 x2, y2 = int(args.get("x2", 260)), int(args.get("y2", 220))
                 overlay.glide_orb(x2, y2, state="acting", label=lbl)
-                overlay.add_arrow(x1, y1, x2, y2, label=lbl, ttl=12.0)
+                overlay.add_arrow(x1, y1, x2, y2, label=lbl, ttl=12.0, color=args.get("color"))
             elif shape == "step":
                 x, y, num = int(args.get("x", 140)), int(args.get("y", 140)), int(args.get("num", 1))
                 overlay.glide_orb(x, y, state="acting", label=lbl)
-                overlay.add_step(x, y, num, label=lbl, ttl=12.0)
+                overlay.add_step(x, y, num, label=lbl, ttl=12.0, color=args.get("color"))
             else:
                 cx, cy, r = int(args.get("x", 300)), int(args.get("y", 300)), int(args.get("r", 42))
                 overlay.glide_orb(cx, cy, state="acting", label=lbl)
-                overlay.add_circle(cx, cy, r, label=lbl, ttl=12.0)
+                overlay.add_circle(cx, cy, r, label=lbl, ttl=12.0, color=args.get("color"))
             obs = {"drawn": shape}
         elif tool == "text_overlay":
-            overlay.add_text(int(args.get("x", 120)), int(args.get("y", 120)), str(args.get("text", "")), ttl=8.0)
+            overlay.add_text(int(args.get("x", 120)), int(args.get("y", 120)), str(args.get("text", "")), ttl=8.0, color=args.get("color"))
             obs = {"ok": True}
         elif tool == "click":
             if not permits.get("ui_control", True):
@@ -378,6 +378,10 @@ def run_agent_task(
                 if confirm_mode == "all" or (confirm_mode == "sensitive" and sensitive):
                     ok = confirm_broker.request(f"click {lbl}", emit_fn=emit_fn, speak_fn=speak_fn, voice_enabled=voice_on)
                 if ok:
+                    try:
+                        overlay.pulse(x, y)
+                    except Exception:
+                        pass
                     win32_click(x, y)
                     time.sleep(0.35)
                     after = read_ui_tree(25)
@@ -394,7 +398,7 @@ def run_agent_task(
                 sensitive = bool(args.get("sensitive", True))
                 ok = True
                 if confirm_mode == "all" or (confirm_mode == "sensitive" and sensitive):
-                    ok = confirm_broker.request(f"type '{txt[:40]}'", emit_fn=emit_fn, speak_fn=speak_fn, voice_enabled=voice_on)
+                    ok = confirm_broker.request(f"type '{txt[:40]}'", emit_fn=emit_fn, speak_fn=speak_fn, voice_enabled=voice_on, display_text=f"type '{txt[:400]}'")
                 if ok:
                     win32_type(txt)
                     obs = {"typed": True}
@@ -446,7 +450,7 @@ def run_agent_task(
                 obs = {"error": "Shell permit is OFF. Enable 'Shell Commands' in Settings -> Skills & Permits."}
             else:
                 cmd = str(args.get("command", "")).strip()
-                ok = confirm_broker.request(f"run command: {cmd[:50]}", emit_fn=emit_fn, speak_fn=speak_fn, voice_enabled=voice_on)
+                ok = confirm_broker.request(f"run command: {cmd[:50]}", emit_fn=emit_fn, speak_fn=speak_fn, voice_enabled=voice_on, display_text=f"run command: {cmd[:400]}")
                 if ok and cmd:
                     p = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=20, creationflags=0x08000000)
                     obs = {"code": p.returncode, "out": (p.stdout + p.stderr)[:1200]}
@@ -480,3 +484,5 @@ def run_agent_task(
 
     overlay.hide_orb()
     return {"answer": "Finished steps.", "steps": steps_done}
+
+

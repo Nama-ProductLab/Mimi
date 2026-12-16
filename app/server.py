@@ -1,7 +1,7 @@
 ﻿"""Mimi Local Desktop Backend (FastAPI).
 
-100% local-first personal companion & active desktop agent:
-- Fast Chat: qwen2.5:1.5b | Deep Reasoning & Agent: qwen3:4b | Vision: gemma3:4b
+Personal companion & active desktop agent:
+- Primary brain: OpenRouter Nemotron VL Super (free) | Fallback: local Ollama (fast/deep/vision)
 - Voice Out: Kokoro-82M ONNX fp32 (af_heart default) | Voice In: whisper.cpp / sherpa-onnx (silent)
 - Layered Memory: Episodic log + Core Profile + Hybrid LanceDB RAG + Sleeping Consolidation + Task Queue
 - Overlay: full-screen click-through orb cursor, freehand draw, highlights, text & GenUI cards
@@ -34,6 +34,9 @@ import agent_engine
 import memory_engine
 import overlay_canvas
 import sema_protocol
+import adapt
+import llm_provider
+import proactive
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -56,7 +59,8 @@ STATIC_DIR = BUNDLE_DIR / "static" if (BUNDLE_DIR / "static").exists() else ROOT
 
 load_dotenv(ROOT / "config" / ".env")
 
-SHARED_ROOT = pathlib.Path(os.getenv("SEMA_SHARED", r"E:\Repo\shared"))
+_shared_env = os.getenv("SEMA_SHARED", "").strip()
+SHARED_ROOT = pathlib.Path(_shared_env) if _shared_env else ROOT / "shared"
 CONFIG_JSON = ROOT / "config" / "mimi.json"
 LEGACY_JSON = ROOT / "config" / "alex.json"
 INDEX_DIR = ROOT / "data" / "index"
@@ -87,6 +91,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "llm_model": "qwen2.5:1.5b",
     "deep_model": "qwen3:4b",
     "vision_model": "gemma3:4b",
+    # Primary brain: OpenRouter free Nemotron VL Super (key stays in config/.env only).
+    # Set provider_mode to "ollama" for 100% offline. Local Ollama is always the fallback.
+    "provider_mode": "openrouter",
+    "openrouter_model": "nvidia/nemotron-3.5-super-vl:free",
     "ollama_host": os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"),
     "system_prompt": (
         "You are {name}, a sharp, warm, proactive local personal companion running offline. "
@@ -117,6 +125,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "memory_write": True,
     },
     "disabled_skills": [],
+    "persona": "friend",
+    "persona_custom": "",
+    "proactive": "gentle",
+    "proactive_quiet": "22:00-07:00",
+    "proactive_speak": False,
 }
 
 _CFG_LOCK = threading.Lock()
@@ -138,6 +151,7 @@ _CHAT_HISTORY: list[dict[str, str]] = []
 _WINDOW_API: Any = None
 
 MEM = memory_engine.MemoryEngine(ROOT)
+PROACT = None
 SEMA = sema_protocol.SemaBridge()
 OVERLAY = overlay_canvas.ScreenOverlay()
 CONFIRM_BROKER = agent_engine.ConfirmationBroker()
@@ -428,7 +442,8 @@ def speak_text(text: str, voice: str | None = None, speed: float | None = None) 
             sd.wait()
             emit_event("VOICE", "Ready", state="idle")
         except Exception as exc:
-            emit_event("VOICE", f"TTS error: {exc}", state="idle")
+            emit_event("ERROR", friendly_error(exc, "speaking"), state="idle")
+            emit_event("VOICE", "I could not speak that out loud, but the text is on screen.", state="idle")
 
     _SPEAK_THREAD = threading.Thread(target=_run, daemon=True)
     _SPEAK_THREAD.start()
@@ -474,8 +489,8 @@ def capture_screen_bytes(max_dim: int = 960) -> tuple[bytes, tuple[int, int]]:
 
 def transcribe_wav(wav_path: pathlib.Path, engine: str = "whisper.cpp") -> str:
     if engine == "sherpa-sw-en":
-        sherpa_dir = SHARED_ROOT / "models" / "siren" / "whisper-small-sw-en-sherpa"
-        media_py = SHARED_ROOT / "venvs" / "media-audio" / "Scripts" / "python.exe"
+        sherpa_dir = pathlib.Path(os.getenv("SHERPA_WHISPER_DIR", "") or SHARED_ROOT / "models" / "sherpa-whisper")
+        media_py = pathlib.Path(os.getenv("SHERPA_PYTHON", "") or SHARED_ROOT / "venvs" / "media-audio" / "Scripts" / "python.exe")
         if sherpa_dir.exists() and media_py.exists():
             script = (
                 "import sherpa_onnx, soundfile as sf; "
@@ -546,7 +561,7 @@ def stop_recording(auto_send: bool = False) -> str:
     wav_path = AUDIO_DIR / "mic-raw.wav"
     sf.write(str(wav_path), audio, 16000, subtype="PCM_16")
     cfg = load_config()
-    emit_event("STT", "Transcribing…", state="thinking")
+    emit_event("STT", "Listening back...", state="thinking")
     text = transcribe_wav(wav_path, cfg.get("stt_engine", "whisper.cpp"))
 
     low = text.lower().strip(" .!?,")
@@ -572,12 +587,48 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+def friendly_error(exc: BaseException, what: str = "that") -> str:
+    """Turn any exception into one short, human sentence. The full trace goes to logs/mimi-errors.log."""
+    import traceback
+
+    try:
+        LOGS_DIR = ROOT / "logs"
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOGS_DIR / "mimi-errors.log", "a", encoding="utf-8") as fh:
+            fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {what}: {type(exc).__name__}: {exc}\n")
+            fh.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)[-3:]) + "\n")
+    except Exception:
+        pass
+    name = type(exc).__name__
+    text = str(exc).lower()
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)) or "connection" in text and "refused" in text:
+        return "My local brain is not running yet. I am waking it up, please try again in a few seconds."
+    if isinstance(exc, (httpx.ReadTimeout, httpx.TimeoutException, TimeoutError)):
+        return "That took longer than expected. The model may still be loading, so try once more."
+    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    if status_code == 429 or "429" in text or "rate limit" in text or "rate-limited" in text:
+        return "My cloud brain is rate-limited right now (free models get busy). I switched to your local brain, please try again."
+    if status_code in (401, 403) or "401" in text or "403" in text and "openrouter" in text:
+        return "My cloud brain rejected the key. Check OPENROUTER_API_KEY in config/.env, or switch to Local in Settings, then Models."
+    if (status_code == 404) or ("not found" in text and "model" in text):
+        return "That model is not installed yet. Open Settings, then Models, to pick one that is."
+    if isinstance(exc, MemoryError) or "out of memory" in text or "insufficient memory" in text:
+        return "Not enough free memory for that. Close a few heavy apps or switch to the fast model."
+    if isinstance(exc, PermissionError):
+        return "Windows blocked that. I need permission to do it."
+    if isinstance(exc, FileNotFoundError):
+        return "I could not find a file I need. Check Settings, then Memory."
+    return f"Something went wrong while doing {what}. I logged the details, and you can try again."
+
 @app.on_event("startup")
 async def _on_startup() -> None:
     global _LOOP
     _LOOP = asyncio.get_running_loop()
     threading.Thread(target=_warmup_background, daemon=True).start()
     threading.Thread(target=_idle_sleep_loop, daemon=True).start()
+    global PROACT
+    PROACT = proactive.Proactive(load_config, MEM, emit_event, speak_text)
+    PROACT.start()
 
 
 class ChatReq(BaseModel):
@@ -661,6 +712,7 @@ def api_status() -> dict[str, Any]:
     docs = [p.name for p in sorted(SOURCES_DIR.iterdir()) if p.is_file()]
     return {
         "name": cfg["name"],
+        "openrouter": llm_provider.status_info(cfg),
         "ollama_ok": ollama_ok,
         "models": models,
         "voices": voices,
@@ -754,6 +806,24 @@ def api_openai_compat(body: dict[str, Any]) -> dict[str, Any]:
         r = httpx.post(f"{custom_ep}/chat/completions", json={"model": model, "messages": msgs}, headers=headers, timeout=120.0)
         r.raise_for_status()
         return r.json()
+
+    if llm_provider.use_openrouter(cfg):
+        try:
+            r = httpx.post(
+                f"{llm_provider.OPENROUTER_BASE}/chat/completions",
+                json={
+                    "model": llm_provider.openrouter_model(cfg),
+                    "messages": msgs,
+                    "temperature": body.get("temperature", cfg["temperature"]),
+                },
+                headers=llm_provider.openrouter_headers(cfg),
+                timeout=120.0,
+            )
+            if r.status_code == 200:
+                return r.json()
+            raise RuntimeError(f"OpenRouter HTTP {r.status_code}: {r.text[:200]}")
+        except Exception:
+            pass  # fall through to local Ollama below
 
     ensure_ollama_running(cfg["ollama_host"], wait=True)
     r = httpx.post(
@@ -892,13 +962,17 @@ async def api_chat_stream(req: ChatReq):
         model = cfg["vision_model"]
     sema_ctx = SEMA.prepare_context(req.message) if is_sw else {}
     system_msg = cfg["system_prompt"].replace("{name}", cfg.get("name", "Mimi"))
+    system_msg += "\n\n" + adapt.persona_prompt(cfg) + "\n" + adapt.GUARD
+    _adapt_note = adapt.note(MEM.get_profile())
+    if _adapt_note:
+        system_msg += "\n" + _adapt_note
     if ctx_block:
         system_msg += f"\n\nMemory context:\n{ctx_block}"
     if sema_ctx.get("grounding_note"):
-        system_msg += f"\n\n[Zamadam Sema Protocol Grounding]\n{sema_ctx['grounding_note']}"
+        system_msg += f"\n\n[Zamadam grounding]\n{sema_ctx['grounding_note']}"
         m_info = (sema_ctx.get("sys1") or {}).get("mode") or {}
         if m_info:
-            emit_event("SEMA", f"Sema Sys-1: {m_info.get('label')} ({m_info.get('conf')})", state="thinking")
+            emit_event("SEMA", "Reading your Swahili...", state="thinking")
 
     user_entry: dict[str, Any] = {"role": "user", "content": req.message}
     if images_b64:
@@ -906,13 +980,15 @@ async def api_chat_stream(req: ChatReq):
 
     messages = [{"role": "system", "content": system_msg}] + _CHAT_HISTORY[-8:] + [user_entry]
     MEM.record_episode("user", req.message, kind="chat")
+    try:
+        adapt.observe(MEM, req.message, is_sw)
+    except Exception:
+        pass
 
-    async def event_stream():
+    async def _ollama_stream(state: dict, full_reply: list[str]):
+        """Local Ollama NDJSON stream, yielded in Mimi's token/think protocol."""
         ensure_ollama_running(host, wait=True)
-        t0 = time.time()
-        full_reply: list[str] = []
-        tokens = 0
-        emit_event("THOUGHT", f"Thinking ({model})…", state="thinking")
+        state["model"] = model
         payload = {
             "model": model,
             "messages": messages,
@@ -925,69 +1001,210 @@ async def api_chat_stream(req: ChatReq):
                 "num_thread": 4,
             },
         }
-        try:
-            in_think = False
-            pending = ""
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                async with client.stream("POST", f"{host}/api/chat", json=payload) as resp:
-                    if resp.status_code != 200:
-                        err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
-                        raise RuntimeError(f"Ollama HTTP {resp.status_code}: {err_txt}")
-                    async for line in resp.aiter_lines():
-                        if not line:
-                            continue
-                        chunk = json.loads(line)
-                        msg_obj = chunk.get("message") or {}
-                        th_tok = msg_obj.get("thinking", "")
-                        if th_tok:
-                            tokens += 1
-                            yield f"data: {json.dumps({'type': 'think', 'text': th_tok})}\n\n"
-                        tok = msg_obj.get("content", "")
-                        if tok:
-                            tokens += 1
-                            pending += tok
-                            while pending:
-                                if not in_think:
-                                    idx = pending.find("<think>")
-                                    if idx != -1:
-                                        before = pending[:idx]
-                                        if before:
-                                            full_reply.append(before)
-                                            yield f"data: {json.dumps({'type': 'token', 'text': before})}\n\n"
-                                        pending = pending[idx + 7 :]
-                                        in_think = True
-                                        continue
-                                    # Keep short tail in case "<think>" splits across tokens
-                                    safe_len = max(0, len(pending) - 7) if "<" in pending[-7:] else len(pending)
-                                    if safe_len:
-                                        out_tok = pending[:safe_len]
-                                        pending = pending[safe_len:]
-                                        full_reply.append(out_tok)
-                                        yield f"data: {json.dumps({'type': 'token', 'text': out_tok})}\n\n"
-                                    break
-                                else:
-                                    idx = pending.find("</think>")
-                                    if idx != -1:
-                                        th = pending[:idx]
-                                        if th:
-                                            yield f"data: {json.dumps({'type': 'think', 'text': th})}\n\n"
-                                        pending = pending[idx + 8 :]
-                                        in_think = False
-                                        continue
-                                    safe_len = max(0, len(pending) - 8) if "<" in pending[-8:] else len(pending)
-                                    if safe_len:
-                                        th = pending[:safe_len]
-                                        pending = pending[safe_len:]
+        in_think = False
+        pending = ""
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            async with client.stream("POST", f"{host}/api/chat", json=payload) as resp:
+                if resp.status_code != 200:
+                    err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
+                    raise RuntimeError(f"Ollama HTTP {resp.status_code}: {err_txt}")
+                async for line in resp.aiter_lines():
+                    if not line:
+                        continue
+                    chunk = json.loads(line)
+                    msg_obj = chunk.get("message") or {}
+                    th_tok = msg_obj.get("thinking", "")
+                    if th_tok:
+                        state["tokens"] += 1
+                        state["yielded"] = True
+                        yield f"data: {json.dumps({'type': 'think', 'text': th_tok})}\n\n"
+                    tok = msg_obj.get("content", "")
+                    if tok:
+                        state["tokens"] += 1
+                        pending += tok
+                        while pending:
+                            if not in_think:
+                                idx = pending.find("<think>")
+                                if idx != -1:
+                                    before = pending[:idx]
+                                    if before:
+                                        full_reply.append(before)
+                                        state["yielded"] = True
+                                        yield f"data: {json.dumps({'type': 'token', 'text': before})}\n\n"
+                                    pending = pending[idx + 7:]
+                                    in_think = True
+                                    continue
+                                safe_len = max(0, len(pending) - 7) if "<" in pending[-7:] else len(pending)
+                                if safe_len:
+                                    out_tok = pending[:safe_len]
+                                    pending = pending[safe_len:]
+                                    full_reply.append(out_tok)
+                                    state["yielded"] = True
+                                    yield f"data: {json.dumps({'type': 'token', 'text': out_tok})}\n\n"
+                                break
+                            else:
+                                idx = pending.find("</think>")
+                                if idx != -1:
+                                    th = pending[:idx]
+                                    if th:
+                                        state["yielded"] = True
                                         yield f"data: {json.dumps({'type': 'think', 'text': th})}\n\n"
-                                    break
-                        if chunk.get("done"):
-                            break
-            if pending:
-                if in_think:
-                    yield f"data: {json.dumps({'type': 'think', 'text': pending})}\n\n"
-                else:
-                    full_reply.append(pending)
-                    yield f"data: {json.dumps({'type': 'token', 'text': pending})}\n\n"
+                                    pending = pending[idx + 8:]
+                                    in_think = False
+                                    continue
+                                safe_len = max(0, len(pending) - 8) if "<" in pending[-8:] else len(pending)
+                                if safe_len:
+                                    th = pending[:safe_len]
+                                    pending = pending[safe_len:]
+                                    state["yielded"] = True
+                                    yield f"data: {json.dumps({'type': 'think', 'text': th})}\n\n"
+                                break
+                    if chunk.get("done"):
+                        break
+        if pending:
+            state["yielded"] = True
+            if in_think:
+                yield f"data: {json.dumps({'type': 'think', 'text': pending})}\n\n"
+            else:
+                full_reply.append(pending)
+                yield f"data: {json.dumps({'type': 'token', 'text': pending})}\n\n"
+
+    async def _openrouter_stream(state: dict, full_reply: list[str]):
+        """OpenRouter (Nemotron VL Super free) SSE stream in the same protocol."""
+        or_model = llm_provider.openrouter_model(cfg)
+        state["model"] = or_model
+        or_messages: list[dict[str, Any]] = []
+        for m in messages:
+            if m is user_entry and images_b64:
+                parts: list[dict[str, Any]] = [{"type": "text", "text": req.message}]
+                for b64 in images_b64:
+                    parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+                or_messages.append({"role": "user", "content": parts})
+            elif m is user_entry:
+                or_messages.append({"role": "user", "content": req.message})
+            else:
+                or_messages.append(m)
+        payload = {
+            "model": or_model,
+            "messages": or_messages,
+            "stream": True,
+            "temperature": float(cfg["temperature"]),
+            "max_tokens": max(640, int(cfg["max_tokens"]) * 3) if use_deep else int(cfg["max_tokens"]),
+        }
+        in_think = False
+        pending = ""
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            async with client.stream(
+                "POST",
+                f"{llm_provider.OPENROUTER_BASE}/chat/completions",
+                json=payload,
+                headers=llm_provider.openrouter_headers(cfg),
+            ) as resp:
+                if resp.status_code != 200:
+                    err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
+                    raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {err_txt}")
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                    except Exception:
+                        continue
+                    if chunk.get("error"):
+                        raise RuntimeError(f"OpenRouter error: {str(chunk.get('error'))[:200]}")
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    th_tok = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    if th_tok:
+                        state["tokens"] += 1
+                        state["yielded"] = True
+                        yield f"data: {json.dumps({'type': 'think', 'text': th_tok})}\n\n"
+                    tok = delta.get("content") or ""
+                    if isinstance(tok, list):
+                        tok = "".join(p.get("text", "") for p in tok if isinstance(p, dict))
+                    if tok:
+                        state["tokens"] += 1
+                        pending += str(tok)
+                        while pending:
+                            if not in_think:
+                                idx = pending.find("<think>")
+                                if idx != -1:
+                                    before = pending[:idx]
+                                    if before:
+                                        full_reply.append(before)
+                                        state["yielded"] = True
+                                        yield f"data: {json.dumps({'type': 'token', 'text': before})}\n\n"
+                                    pending = pending[idx + 7:]
+                                    in_think = True
+                                    continue
+                                safe_len = max(0, len(pending) - 7) if "<" in pending[-7:] else len(pending)
+                                if safe_len:
+                                    out_tok = pending[:safe_len]
+                                    pending = pending[safe_len:]
+                                    full_reply.append(out_tok)
+                                    state["yielded"] = True
+                                    yield f"data: {json.dumps({'type': 'token', 'text': out_tok})}\n\n"
+                                break
+                            else:
+                                idx = pending.find("</think>")
+                                if idx != -1:
+                                    th = pending[:idx]
+                                    if th:
+                                        state["yielded"] = True
+                                        yield f"data: {json.dumps({'type': 'think', 'text': th})}\n\n"
+                                    pending = pending[idx + 8:]
+                                    in_think = False
+                                    continue
+                                safe_len = max(0, len(pending) - 8) if "<" in pending[-8:] else len(pending)
+                                if safe_len:
+                                    th = pending[:safe_len]
+                                    pending = pending[safe_len:]
+                                    state["yielded"] = True
+                                    yield f"data: {json.dumps({'type': 'think', 'text': th})}\n\n"
+                                break
+        if pending:
+            state["yielded"] = True
+            if in_think:
+                yield f"data: {json.dumps({'type': 'think', 'text': pending})}\n\n"
+            else:
+                full_reply.append(pending)
+                yield f"data: {json.dumps({'type': 'token', 'text': pending})}\n\n"
+
+    async def event_stream():
+        t0 = time.time()
+        full_reply: list[str] = []
+        state: dict[str, Any] = {"tokens": 0, "yielded": False, "model": model}
+        emit_event("THOUGHT", "Thinking...", state="thinking")
+        try:
+            if llm_provider.use_openrouter(cfg):
+                # Free-tier providers occasionally drop a stream before the first
+                # token: retry once, then fall back to the local brain.
+                for attempt in range(2):
+                    try:
+                        state["yielded"] = False
+                        state["tokens"] = 0
+                        full_reply.clear()
+                        async for ev in _openrouter_stream(state, full_reply):
+                            yield ev
+                        break
+                    except Exception as exc:
+                        if state["yielded"]:
+                            raise
+                        friendly_error(exc, "the cloud brain")
+                        if attempt == 0:
+                            continue
+                        emit_event("BRAIN", "Cloud brain was busy, using your local brain instead.", state="thinking")
+                        full_reply.clear()
+                        async for ev in _ollama_stream(state, full_reply):
+                            yield ev
+            else:
+                async for ev in _ollama_stream(state, full_reply):
+                    yield ev
             reply_text = "".join(full_reply).strip()
             dt = max(0.01, time.time() - t0)
             _CHAT_HISTORY.append({"role": "user", "content": req.message})
@@ -997,10 +1214,15 @@ async def api_chat_stream(req: ChatReq):
                 speak_text(reply_text)
             else:
                 emit_event("BRAIN", "Ready", state="idle")
-            yield f"data: {json.dumps({'type': 'done', 'elapsed': round(dt, 2), 'tokens': tokens, 'model': model})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'elapsed': round(dt, 2), 'tokens': state['tokens'], 'model': state.get('model', model)})}\n\n"
         except Exception as exc:
-            emit_event("BRAIN", f"Error: {exc}", state="idle")
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+            _msg = friendly_error(exc, "that reply")
+            try:
+                threading.Thread(target=ensure_ollama_running, args=(host,), daemon=True).start()
+            except Exception:
+                pass
+            emit_event("ERROR", _msg, state="idle")
+            yield f"data: {json.dumps({'type': 'error', 'error': _msg})}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
@@ -1018,6 +1240,7 @@ def api_agent_run(req: AgentReq) -> dict[str, Any]:
 
     if _WINDOW_API is not None:
         _WINDOW_API.set_window_mode("orb")
+    emit_event("AGENT_START", "Working on it", state="thinking")
 
     def _bg() -> None:
         global _AGENT_RUNNING
@@ -1042,7 +1265,7 @@ def api_agent_run(req: AgentReq) -> dict[str, Any]:
             if cfg.get("auto_speak", True) and ans:
                 speak_text(ans)
         except Exception as exc:
-            emit_event("AGENT_DONE", f"Stopped: {exc}", state="idle")
+            emit_event("AGENT_DONE", friendly_error(exc, "that task"), state="idle")
         finally:
             OVERLAY.clear()
             _AGENT_RUNNING = False
@@ -1147,4 +1370,19 @@ async def api_models_pull(req: PullReq):
                     yield f"data: {line}\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+
+@app.get("/api/personas")
+def api_personas() -> dict[str, Any]:
+    return {"personas": {k: v["label"] for k, v in adapt.PERSONAS.items()}}
+
+
+@app.post("/api/proactive/snooze")
+def api_proactive_snooze(minutes: int = 60) -> dict[str, Any]:
+    if PROACT is not None:
+        PROACT.snooze(minutes)
+    return {"snoozed_minutes": minutes}
+
+
 

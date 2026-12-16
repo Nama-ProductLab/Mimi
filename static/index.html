@@ -22,6 +22,11 @@
       </span>
     </button>
     <div id="orb-caption" class="orb-caption hidden"></div>
+    <div id="orb-capsule" class="orb-capsule hidden">
+      <span class="orb sm" data-state="idle"><span class="orb-glow"></span><span class="orb-sphere"></span></span>
+      <span id="capsule-text" class="capsule-text">Working</span>
+      <button id="capsule-stop" class="capsule-stop" title="Stop"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+    </div>
   </div>
 
   <!-- SMALL TRAY (click the orb): quick ask, live thoughts, confirmations -->
@@ -59,13 +64,6 @@
       </button>
     </div>
     <div id="pill-drawer" class="pill-drawer hidden">
-      <div id="pill-confirm" class="confirm-box hidden">
-        <div class="confirm-label" id="confirm-text">Confirm action?</div>
-        <div class="confirm-btns">
-          <button id="btn-confirm-yes" class="primary-btn sm">Approve</button>
-          <button id="btn-confirm-no" class="ghost-btn sm">Cancel</button>
-        </div>
-      </div>
       <div id="pill-genui" class="genui-box hidden"></div>
       <div id="pill-reply" class="pill-reply hidden"></div>
     </div>
@@ -113,7 +111,7 @@
         <textarea id="prompt-input" rows="1" placeholder="Ask, brainstorm, or tell Mimi what to do..."></textarea>
 
         <button id="btn-act" class="mode-chip" title="Toggle Act / Draw / Teach mode">Act</button>
-        <button id="btn-deep" class="mode-chip" title="Toggle Deep Reasoning (qwen3:4b)">Deep</button>
+        <button id="btn-deep" class="mode-chip" title="Toggle Deep">Deep</button>
         <button id="btn-sight" class="pill-ico" title="Attach screen sight">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/></svg>
         </button>
@@ -260,6 +258,14 @@
               </select>
             </label>
             <label class="field"><span>Voice (Kokoro)</span><select id="cfg-voice"></select></label>
+            <label class="field"><span>Persona</span><select id="cfg-persona">
+              <option value="friend">Warm friend</option><option value="coach">Focus coach</option><option value="mentor">Thoughtful mentor</option><option value="concise">Concise operator</option><option value="playful">Playful spark</option>
+            </select></label>
+            <label class="field"><span>Persona notes (optional)</span><input id="cfg-persona-custom" type="text" placeholder="e.g. call me boss, be direct"></label>
+            <label class="field"><span>Proactivity</span><select id="cfg-proactive">
+              <option value="off">Off, only when I ask</option><option value="gentle">Gentle (a few nudges a day)</option><option value="active">Active (also offers help in your apps)</option>
+            </select></label>
+            <label class="check"><input id="cfg-proactive-speak" type="checkbox"> Speak nudges aloud</label>
             <label class="field"><span>Speed <em id="val-speed">1.04x</em></span><input id="cfg-speed" type="range" min="0.8" max="1.35" step="0.05" value="1.04"></label>
           </div>
           <label class="field">
@@ -278,11 +284,16 @@
         </div>
 
         <div id="stab-models" class="spane">
+          <label class="field"><span>Primary Brain</span><select id="cfg-provider">
+            <option value="openrouter">OpenRouter · Nemotron VL Super (free, vision)</option>
+            <option value="ollama">Local only · Ollama (100% offline)</option>
+          </select></label>
+          <p class="hint" id="provider-hint">Cloud brain first, local brain automatically if it is busy or offline. The key lives in config/.env and is never shown here.</p>
           <div class="grid-2">
-            <label class="field"><span>Fast Chat Model</span><select id="cfg-model"></select></label>
-            <label class="field"><span>Deep Reasoning &amp; Agent</span><select id="cfg-deep-model"></select></label>
+            <label class="field"><span>Fast Chat Model (local)</span><select id="cfg-model"></select></label>
+            <label class="field"><span>Deep &amp; Agent Model (local)</span><select id="cfg-deep-model"></select></label>
           </div>
-          <label class="field"><span>Screen Vision Model</span><select id="cfg-vision-model"></select></label>
+          <label class="field"><span>Screen Vision Model (local)</span><select id="cfg-vision-model"></select></label>
           <div class="row">
             <input id="pull-name" type="text" placeholder="Pull Ollama model (e.g. qwen3:4b, qwen2.5:3b)">
             <button id="btn-pull" class="ghost-btn">Pull</button>
@@ -381,7 +392,19 @@
   </div>
 
   <div id="toast" class="toast"></div>
+  <!-- Confirm balloon: body-level fixed overlay, always in view in every mode -->
+  <div id="pill-confirm" class="confirm-balloon hidden">
+    <div class="confirm-head"><span class="confirm-dot"></span><span class="confirm-title">Allow this action?</span></div>
+    <div id="confirm-text" class="confirm-command">Confirm action?</div>
+    <div class="confirm-btns">
+      <button id="btn-confirm-yes" class="primary-btn">Approve</button>
+      <button id="btn-confirm-no" class="ghost-btn">Cancel</button>
+    </div>
+    <div class="confirm-hint">Or say yes or cancel out loud.</div>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>
+
+
 

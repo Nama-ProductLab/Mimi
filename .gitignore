@@ -14,3 +14,4 @@ config/.env
 config/mimi.json
 config/alex.json
 env.ps1
+site/node_modules/

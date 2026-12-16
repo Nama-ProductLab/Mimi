@@ -8,7 +8,7 @@
 
 <p>
   <img src="https://img.shields.io/badge/Cost-%240.00%20Local--First-059669?style=for-the-badge" alt="$0 Local" />
-  <img src="https://img.shields.io/badge/Brains-Qwen%20%2B%20Gemma3%20Vision-2563EB?style=for-the-badge" alt="Local Models" />
+  <img src="https://img.shields.io/badge/Brains-Nemotron%20VL%20Super%20Free%20%2B%20Local-2563EB?style=for-the-badge" alt="Models" />
   <img src="https://img.shields.io/badge/Voice-Kokoro%20%2B%20whisper.cpp-0EA5E9?style=for-the-badge" alt="Voice Stack" />
   <img src="https://img.shields.io/badge/Protocol-MCP%20%2B%20OpenAI%20API-7C3AED?style=for-the-badge" alt="MCP + OpenAI" />
 </p>
@@ -19,16 +19,17 @@
 
 ---
 
-> **Plain-English Summary:** **Mimi** is an offline-first Windows desktop companion built by **Nama Labs**. She runs local Ollama models at `$0.00`, speaks and listens silently without console popups, floats to a top-center dynamic orb pill when minimized, glides across your screen as an active cursor to draw/teach/brainstorm/operate software with confirmation gates, remembers your life and learned workflows through sleeping memory consolidation, and exposes an MCP server plus OpenAI-compatible API for external agents and IDEs.
+> **Plain-English Summary:** **Mimi** is a Windows desktop companion built by **Nama Labs**. She thinks with a free cloud brain (Nemotron VL Super on OpenRouter) and falls back to local Ollama models automatically at `$0.00`, speaks and listens silently without console popups, floats to a top-center dynamic orb pill when minimized, glides across your screen as an active cursor to draw/teach/brainstorm/operate software with confirmation gates, remembers your life and learned workflows through sleeping memory consolidation, and exposes an MCP server plus OpenAI-compatible API for external agents and IDEs.
 
 ---
 
 ## Highlights
 
-- **3-Tier Local Intelligence (`$0.00` cloud spend)**:
-  - **Fast Chat**: `qwen2.5:1.5b` kept warm in RAM for crisp replies
-  - **Deep Reasoning & Agent**: `qwen3:4b` with live collapsible `<think>` streaming
-  - **Screen Vision**: `gemma3:4b` automatically engaged when Screen Sight is active
+- **Brain Router: Cloud-First Free, Local Always (`$0.00`)**:
+  - **Primary**: OpenRouter `nvidia/nemotron-3.5-super-vl:free` (Nemotron 3.5 Super VL, 1M context, vision + chat) when `OPENROUTER_API_KEY` is set in `config/.env`
+  - **Automatic fallback**: local Ollama (fast / deep / vision models configured in Settings) if the cloud brain is busy, rate-limited, or offline
+  - **100% offline mode**: one switch in Settings > Models > Primary Brain (`Local only`)
+  - Live collapsible reasoning streaming in both modes
 - **Top-Center Dynamic Pill & Click-Through Screen Overlay**:
   - Minimizing or closing Studio morphs Mimi to a sleek top-center pill (`340x58`) with live thoughts, GenUI cards, and confirmations
   - Full-screen `WS_EX_TRANSPARENT` layered canvas lets Mimi's glowing Orb glide as her cursor, draw freehand strokes, circles, arrows, numbered teaching steps (`1, 2, 3`), highlight boxes, and text notes over any window
@@ -53,7 +54,7 @@ flowchart LR
   UI["Studio + Top-Center Pill (pywebview)"] --> API["FastAPI Backend (server.py)"]
   CLI["Terminal CLI (cli.py)"] --> API
   IDE["Antigravity / Claude / Cursor (MCP + /v1)"] --> API
-  API --> BRAIN["Ollama Router (1.5B / 3-4B / Vision)"]
+  API --> BRAIN["Brain Router: OpenRouter Nemotron VL Super (free) -> Local Ollama fallback"]
   API --> MEM["Layered + Sleeping Memory (LanceDB + fastembed)"]
   API --> VOICE["Kokoro TTS + whisper.cpp / sherpa STT"]
   API --> AGENT["UIA Agent + Confirm Gate (agent_engine.py)"]
@@ -63,8 +64,9 @@ flowchart LR
 | Module | File | Responsibility |
 | :--- | :--- | :--- |
 | Desktop Shell | `app/desktop.pyw` | Native `pywebview` Studio + Top-Center Pill, System Tray, global hotkey, single-instance lock, Windows lid-close/wake power watcher |
-| Backend & API | `app/server.py` | FastAPI server, `<think>` stream parser, Ollama router, Kokoro TTS, silent STT, `/v1/chat/completions`, skills & permits |
-| Sema Swahili Protocol | `app/sema_protocol.py` | Supportive **Project Zamadam** bridge: System 0 (`sema_cc.exe serve` persistent Rust FST + Sidecar Slot Memory) + **System 1 Neural Gen** (`Sema-Sys1 Nano 62.8M` 4-bit ONNX with RLCD temperature scaling & Split Conformal `C(x)`) |
+| Backend & API | `app/server.py` | FastAPI server, `<think>` stream parser, brain router (OpenRouter primary, Ollama fallback), Kokoro TTS, silent STT, `/v1/chat/completions`, skills & permits |
+| Brain Router | `app/llm_provider.py` | OpenRouter Nemotron VL Super (free) first, local Ollama fallback; key only from `config/.env` |
+| Swahili Support | `app/sema_protocol.py` | Optional local Swahili grounding bridge (Zamadam, a supportive Sema protocol by Nama Research Lab). Quietly off when the optional local models are absent |
 | Screen Overlay | `app/overlay_canvas.py` | Win32 `UpdateLayeredWindow` (`WS_EX_TRANSPARENT`) orb cursor, freehand strokes, circles, arrows, numbered steps, text |
 | Active Agent | `app/agent_engine.py` | Windows UIA inspector, `SendInput` automation, trial-and-error workflow learning, web search/fetch, shell runner, GenUI & outputs, confirm gate |
 | Memory Engine | `app/memory_engine.py` | Episodic JSONL log, core profile, hybrid vector+keyword+recency RAG, sleeping consolidation, wake/idle task queue |
@@ -85,19 +87,24 @@ flowchart LR
 ## Quickstart (Windows)
 
 ```powershell
-# 1. Create isolated venv, install dependencies, and run smoke test
-powershell -ExecutionPolicy Bypass -File .\alex-setup.ps1
+# 1. (Optional, free cloud brain) copy config\.env.example to config\.env
+#    and paste your own OpenRouter key. Set a spend limit in the dashboard.
+#    Without a key Mimi simply runs 100% local.
 
-# 2. Pull local Ollama models (fast, deep reasoning, vision)
+# 2. Pull local Ollama fallback models (fast, deep, vision)
 ollama pull qwen2.5:1.5b
 ollama pull qwen3:4b
 ollama pull gemma3:4b
 
-# 3. Launch Mimi Desktop
+# 3. Launch Mimi Desktop from source
 .\venv\Scripts\pythonw.exe .\app\desktop.pyw
 
-# 4. Or package standalone Mimi.exe + Desktop shortcut
+# 4. Or build the local Mimi.exe launcher + Desktop shortcut
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+
+# 5. Smoke tests (while Mimi is running)
+.\venv\Scripts\python.exe .\app\openrouter_smoke.py
+.\venv\Scripts\python.exe .\app\e2e_test.py
 ```
 
 ---
@@ -115,14 +122,13 @@ Open **Settings -> MCP & IDEs** inside Mimi to copy the ready-to-paste MCP Serve
 
 ---
 
-## Supportive Sema Swahili Protocol (Project Zamadam + System-1 Neural Gen)
+## Swahili Support (Zamadam)
 
-Mimi natively supports Swahili and bilingual EN/SW turns via the **Project Zamadam** cognitive architecture (`Sema-Kesho` / `ZAMADAM-SYS1-ARCHITECTURE.md`):
+Mimi supports Swahili and bilingual EN/SW turns. Zamadam is a cutting-edge reimagination of Sema, developed by Nama Research Lab, and Mimi bridges to it as an optional local grounding layer for Swahili turns.
 
-- **System 0 (Rust FST Daemon)**: Persistent `sema_cc.exe serve` JSONL sidecar protecting clinical/numeric slots (`[#T/#N]`), running ASR split-drug phonetic rescue, and handling 9-slot Bantu morphology & concord synthesis (`~0.69 ms`).
-- **System 1 Neural Gen (`Sema-Sys1 Nano 62.8M`)**: Calibrated 4-bit ONNX multi-head encoder (`sema_sys1_nano_int4_ort.onnx`) with RLCD temperature scaling and Split Conformal prediction sets `C(x)` (`~62 ms` on CPU, `98.33%` clean accuracy).
-- **System 2 (Local Ollama)**: Receives structured morphological & conformal grounding so Swahili reasoning stays accurate without dropping numeric or clinical spans.
-- **Swahili STT**: Supports `sherpa-onnx` Swahili+English (`whisper-small-sw-en-sherpa`) alongside fast `whisper.cpp`.
+- When the optional local Swahili models are present on your machine, Mimi uses them to keep Swahili grammar natural and to protect names, numbers, and clinical terms in your words.
+- Swahili speech recognition is available through sherpa-onnx alongside the fast whisper.cpp path.
+- Without those optional models, Swahili turns still work through the main brain with no errors.
 
 ---
 

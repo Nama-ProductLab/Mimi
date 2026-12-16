@@ -73,7 +73,7 @@ TOOLS = [
     },
     {
         "name": "mimi_sema_analyze",
-        "description": "Run Zamadam Sema System-0 (Rust sidecar/morph) + System-1 Neural Gen (Sema-Sys1 Nano 62.8M) on Swahili/bilingual text.",
+        "description": "Run the optional Zamadam grounding (local sidecar plus nano classifier) on Swahili/bilingual text.",
         "inputSchema": {
             "type": "object",
             "properties": {"text": {"type": "string"}},

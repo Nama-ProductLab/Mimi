@@ -54,25 +54,32 @@ def t_system():
     out(f"CPU threads: {psutil.cpu_count(logical=True)}")
 
 
+def _shared_root():
+    v = os.getenv("SEMA_SHARED", "").strip()
+    return pathlib.Path(v) if v else ROOT / "shared"
+
+
 def _pick_kokoro_model():
+    shared = _shared_root()
     candidates = [
         os.getenv("KOKORO_MODEL"),
         str(ROOT / "models" / "kokoro" / "kokoro-v1.0.onnx"),
-        r"E:\Repo\shared\models\kokoro-onnx\kokoro-v1.0.onnx",
+        str(shared / "models" / "kokoro-onnx" / "kokoro-v1.0.onnx"),
         str(ROOT / "models" / "kokoro" / "kokoro-v1.0.int8.onnx"),
-        r"E:\Repo\shared\models\kokoro-onnx\kokoro-v1.0.int8.onnx",
+        str(shared / "models" / "kokoro-onnx" / "kokoro-v1.0.int8.onnx"),
     ]
     for c in candidates:
         if c and pathlib.Path(c).exists():
             return pathlib.Path(c)
-    raise FileNotFoundError("No Kokoro ONNX model found in D:\\Alex\\models\\kokoro or E:\\Repo\\shared\\models\\kokoro-onnx")
+    raise FileNotFoundError("No Kokoro ONNX model found under models/kokoro or the shared models folder")
 
 
 def _pick_kokoro_voices():
+    shared = _shared_root()
     candidates = [
         os.getenv("KOKORO_VOICES"),
         str(ROOT / "models" / "kokoro" / "voices-v1.0.bin"),
-        r"E:\Repo\shared\models\kokoro-onnx\voices-v1.0.bin",
+        str(shared / "models" / "kokoro-onnx" / "voices-v1.0.bin"),
     ]
     for c in candidates:
         if c and pathlib.Path(c).exists():
@@ -214,9 +221,10 @@ def t_stt_local():
     out(f"Audio inputs ({len(ins)}): {ins[:3]}")
     out(f"Audio outputs ({len(outs)}): {outs[:3]}")
 
-    wcpp = pathlib.Path(os.getenv("WHISPER_CPP_EXE", r"E:\Repo\shared\tools\whisper-cpp\Release\whisper-cli.exe"))
-    wcpp_model = pathlib.Path(os.getenv("WHISPER_CPP_MODEL", r"E:\Repo\shared\models\whisper-cpp\ggml-base.en-q5_1.bin"))
-    sherpa_sw = pathlib.Path(os.getenv("SHERPA_WHISPER_DIR", r"E:\Repo\shared\models\siren\whisper-small-sw-en-sherpa"))
+    _shared = _shared_root()
+    wcpp = pathlib.Path(os.getenv("WHISPER_CPP_EXE", "") or _shared / "tools" / "whisper-cpp" / "Release" / "whisper-cli.exe")
+    wcpp_model = pathlib.Path(os.getenv("WHISPER_CPP_MODEL", "") or _shared / "models" / "whisper-cpp" / "ggml-base.en-q5_1.bin")
+    sherpa_sw = pathlib.Path(os.getenv("SHERPA_WHISPER_DIR", "") or _shared / "models" / "sherpa-whisper")
     out(f"whisper.cpp CLI present: {wcpp.exists()} ({wcpp})")
     out(f"whisper.cpp EN model present: {wcpp_model.exists()} ({wcpp_model.name})")
     out(f"sherpa Swahili+EN model present: {sherpa_sw.exists()} ({sherpa_sw})")

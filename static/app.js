@@ -1,4 +1,4 @@
-﻿const $ = (sel) => document.querySelector(sel);
+const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 const KEY_NAMES = { ralt: "Right Alt", lalt: "Left Alt", alt_a: "Alt+A", alt_space: "Alt+Space", f8: "F8" };
@@ -47,21 +47,66 @@ function setOrb(st, label) {
     const busy = s !== "idle" && label;
     cap.textContent = busy ? label : "";
     cap.classList.toggle("hidden", !busy);
+    $("#capsule-text").textContent = label;
   }
+  updateCapsule(s);
   $("#btn-mute").classList.toggle("hidden", s !== "speaking");
+}
+
+function updateCapsule(s) {
+  const working = s === "thinking" || s === "acting" || s === "confirm";
+  const on = working && state.mode === "orb" && state.agentBusy;
+  const shell = $("#orb-shell");
+  if (!shell) return;
+  const was = shell.classList.contains("capsule");
+  shell.classList.toggle("capsule", on);
+  $("#orb-capsule").classList.toggle("hidden", !on);
+  if (on !== was) {
+    const s = orbScale();
+    window.pywebview?.api?.resize_orb?.(Math.round((on ? 380 : 300) * s), Math.max(90, Math.round((on ? 100 : 200) * s)));
+  }
+}
+
+function orbScale() {
+  const m = Math.min(window.screen.width || 1920, window.screen.height || 1080);
+  return Math.max(0.45, Math.min(1, m / 1080));
 }
 
 function setModeUI(mode) {
   state.mode = mode === "pill" ? "pill" : (mode === "orb" ? "orb" : "studio");
   document.body.classList.remove("mode-pill", "mode-studio", "mode-orb");
   document.body.classList.add(`mode-${state.mode}`);
+  document.documentElement.style.setProperty("--orb-scale", String(orbScale()));
+}
+
+function sizeBalloonWindow() {
+  // Balloon is a body-level fixed overlay: visible in pill, orb, and studio.
+  // In studio the window is already large, so nothing to resize. In orb/pill
+  // the window must grow: one atomic python call morphs and resizes together.
+  if (state.mode === "studio") return;
+  const balloon = $("#pill-confirm");
+  if (!balloon) return;
+  const api = window.pywebview?.api;
+  if (!api) return;
+  const shown = !balloon.classList.contains("hidden");
+  if (!shown) {
+    if (state.mode === "pill") api.resize_pill?.(112, 400);
+    return;
+  }
+  state.mode = "pill";
+  requestAnimationFrame(() => {
+    if (state.mode === "studio") return;
+    const h = Math.min(580, Math.max(260, balloon.offsetHeight + 138));
+    if (api.show_confirm_balloon) api.show_confirm_balloon(440, Math.round(h));
+    else if (api.resize_pill) api.resize_pill(Math.round(h), 440);
+  });
 }
 
 function syncPillDrawerSize() {
   if (state.mode === "studio") return;
+  sizeBalloonWindow(); // balloon morphs orb to pill even when the drawer is shut
   const drawer = $("#pill-drawer");
-  const open = !$("#pill-confirm").classList.contains("hidden")
-    || !$("#pill-genui").classList.contains("hidden")
+  const open = !$("#pill-genui").classList.contains("hidden")
     || !$("#pill-reply").classList.contains("hidden");
   drawer.classList.toggle("hidden", !open);
   // grow from the orb into the tray when there is something to show
@@ -70,10 +115,23 @@ function syncPillDrawerSize() {
     state.mode = "pill";
     window.pywebview?.api?.set_window_mode?.("pill");
   }
-  if (window.pywebview?.api?.resize_pill) {
+  if (window.pywebview?.api?.resize_pill && open) {
     const h = open ? Math.min(440, Math.max(190, drawer.scrollHeight + 130)) : 112;
-    setTimeout(() => window.pywebview.api.resize_pill(h, 400), 60);
+    setTimeout(() => { if (!$("#pill-confirm").classList.contains("hidden")) sizeBalloonWindow(); else window.pywebview.api.resize_pill(h, 400); }, 60);
   }
+}
+
+async function confirmAnswer(approved) {
+  const cid = state.pendingConfirmId;
+  state.pendingConfirmId = null;
+  $("#pill-confirm").classList.add("hidden");
+  syncPillDrawerSize();
+  if (!cid) return;
+  await api("/api/agent/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm_id: cid, approved: !!approved }),
+  });
 }
 
 function escapeHtml(s) {
@@ -243,7 +301,7 @@ async function sendMessage(overrideText, forceSpeak) {
           $("#messages").scrollTop = $("#messages").scrollHeight;
           if (state.mode !== "studio") {
             $("#pill-reply").classList.remove("hidden");
-            $("#pill-reply").textContent = acc;
+            $("#pill-reply").innerHTML = renderMarkdown(acc);
             syncPillDrawerSize();
           }
         } else if (msg.type === "done" && thinkAcc) {
@@ -348,7 +406,8 @@ async function refreshStatus() {
   $("#btn-sight").classList.toggle("active", state.includeScreen);
   $("#btn-deep").classList.toggle("active", state.deepMode);
   setModeUI(data.config.window_mode || "studio");
-  $("#sys-info").textContent = `Ollama ${data.ollama_ok ? "online" : "starting…"} · ${data.ram_free_gb}/${data.ram_total_gb} GB free`;
+  const brain = data.openrouter?.active ? "Cloud brain ready" : (data.openrouter?.key_set ? "Cloud brain off (local mode)" : "Local brain");
+  $("#sys-info").textContent = `${brain} · Ollama ${data.ollama_ok ? "online" : "starting…"} · ${data.ram_free_gb}/${data.ram_total_gb} GB free`;
 
   if (!data.ollama_ok) {
     setTimeout(() => refreshStatus().catch(() => {}), 3000);
@@ -376,12 +435,17 @@ async function refreshStatus() {
   $("#cfg-name").value = nm;
   $("#cfg-hotkey-key").value = data.config.hotkey_key || "ralt";
   $("#cfg-confirm").value = data.config.confirm_mode || "sensitive";
+  $("#cfg-persona").value = data.config.persona || "friend";
+  $("#cfg-persona-custom").value = data.config.persona_custom || "";
+  $("#cfg-proactive").value = data.config.proactive || "gentle";
+  $("#cfg-proactive-speak").checked = !!data.config.proactive_speak;
   $("#cfg-speed").value = data.config.speech_speed || 1.04;
   $("#val-speed").textContent = `${data.config.speech_speed || 1.04}x`;
   $("#cfg-stt").value = data.config.stt_engine || "whisper.cpp";
   $("#cfg-autospeak").checked = data.config.auto_speak !== false;
   $("#cfg-memory").checked = data.config.use_memory !== false;
   $("#cfg-prompt").value = data.config.system_prompt || "";
+  $("#cfg-provider").value = data.config.provider_mode || "openrouter";
   $("#cfg-custom-ep").value = data.config.custom_endpoint || "";
   $("#cfg-custom-key").value = data.config.custom_api_key || "";
   $("#cfg-obsidian").value = data.config.obsidian_vault || "";
@@ -418,6 +482,54 @@ async function saveConfigPatch(patch) {
   return cfg;
 }
 
+function renderNudgeCard() {
+  const ev = state.nudge;
+  if (!ev) return;
+  const box = $("#pill-genui");
+  box.innerHTML = "";
+  const p = document.createElement("div");
+  p.innerHTML = renderMarkdown(ev.label);
+  p.style.marginBottom = "8px";
+  box.appendChild(p);
+  const row = document.createElement("div");
+  row.className = "confirm-btns";
+  const done = () => { state.nudge = null; box.classList.add("hidden"); setOrb("idle", "Ready"); syncPillDrawerSize(); };
+  for (const a of ev.meta?.actions || []) {
+    const b = document.createElement("button");
+    b.className = "primary-btn sm";
+    b.textContent = a.label;
+    b.onclick = () => {
+      const [kind, ...rest] = String(a.goal).split(":");
+      const arg = rest.join(":");
+      done();
+      if (kind === "chat") sendMessage(arg);
+      else if (kind === "agent") api("/api/agent/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goal: arg }) });
+      else if (kind === "snooze") api(`/api/proactive/snooze?minutes=${parseInt(arg || "10", 10)}`, { method: "POST" });
+    };
+    row.appendChild(b);
+  }
+  const no = document.createElement("button");
+  no.className = "ghost-btn sm";
+  no.textContent = "Not now";
+  no.onclick = () => { api("/api/proactive/snooze?minutes=90", { method: "POST" }); done(); };
+  row.appendChild(no);
+  box.appendChild(row);
+  box.classList.remove("hidden");
+  syncPillDrawerSize();
+}
+
+function showNudge(ev) {
+  state.nudge = ev;
+  setOrb("nudge", ev.label);
+  if (state.mode === "studio") {
+    addMessage("assistant", ev.label);
+  } else if (state.mode === "pill") {
+    renderNudgeCard();
+  }
+  clearTimeout(state.nudgeTimer);
+  state.nudgeTimer = setTimeout(() => { if ($(".orb").dataset.state === "nudge") setOrb("idle", "Ready"); }, 25000);
+}
+
 function connectEvents() {
   const es = new EventSource("/api/events");
   es.onmessage = (e) => {
@@ -427,13 +539,24 @@ function connectEvents() {
         setModeUI(ev.meta.window_mode);
         return;
       }
+      if (ev.kind === "ERROR" && ev.label) {
+        setOrb("idle", "Ready");
+        $("#pill-reply").classList.remove("hidden");
+        $("#pill-reply").innerHTML = renderMarkdown(ev.label);
+        syncPillDrawerSize();
+        return;
+      }
+      if (ev.kind === "PROACTIVE" && ev.label) {
+        showNudge(ev);
+        return;
+      }
       if (ev.kind === "HOTKEY_TRANSCRIPT" && ev.label) {
         sendMessage(ev.label, true);
         return;
       }
       if (ev.kind === "CONFIRM" && ev.meta?.confirm_id) {
         state.pendingConfirmId = ev.meta.confirm_id;
-        $("#confirm-text").textContent = `Allow ${state.cfg.name || "Mimi"} to ${ev.meta.action}?`;
+        $("#confirm-text").textContent = String(ev.meta.action || "Confirm action?");
         $("#pill-confirm").classList.remove("hidden");
         setOrb("confirm", "Waiting for confirmation…");
         syncPillDrawerSize();
@@ -458,14 +581,16 @@ function connectEvents() {
         addMessage("assistant", ev.label);
         return;
       }
+      if (ev.kind === "AGENT_START") { state.agentBusy = true; }
       if (ev.kind === "AGENT_DONE") {
+        state.agentBusy = false;
         $("#pill-stop").classList.add("hidden");
         $("#pill-confirm").classList.add("hidden");
         state.pendingConfirmId = null;
         if (ev.label) {
           addMessage("assistant", ev.label);
           $("#pill-reply").classList.remove("hidden");
-          $("#pill-reply").textContent = ev.label;
+          $("#pill-reply").innerHTML = renderMarkdown(ev.label);
         }
         setOrb("idle", "Done");
         syncPillDrawerSize();
@@ -501,7 +626,7 @@ function wireUI() {
     state.deepMode = !state.deepMode;
     $("#btn-deep").classList.toggle("active", state.deepMode);
     await saveConfigPatch({ deep_reasoning: state.deepMode });
-    toast(state.deepMode ? "Deep reasoning (qwen3:4b)" : "Fast chat (qwen2.5:1.5b)");
+    toast(state.deepMode ? "Deep on" : "Fast");
   };
   $("#btn-sight").onclick = async () => {
     state.includeScreen = !state.includeScreen;
@@ -513,7 +638,12 @@ function wireUI() {
   $("#pill-expand").onclick = () => window.pywebview?.api?.set_window_mode?.("studio");
   $("#pill-collapse").onclick = () => window.pywebview?.api?.set_window_mode?.("orb");
   $("#pill-orb-btn").onclick = () => window.pywebview?.api?.set_window_mode?.("orb");
-  $("#orb-hero").onclick = () => window.pywebview?.api?.set_window_mode?.("pill");
+  $("#orb-capsule").onclick = () => window.pywebview?.api?.set_window_mode?.("pill");
+  $("#capsule-stop").onclick = (e) => { e.stopPropagation(); api("/api/agent/stop", { method: "POST" }); };
+  $("#orb-hero").onclick = () => {
+    window.pywebview?.api?.set_window_mode?.("pill");
+    if (state.nudge) setTimeout(renderNudgeCard, 250);
+  };
   const sendFromTray = () => {
     const el = $("#pill-input");
     const v = el.value.trim();
@@ -533,28 +663,8 @@ function wireUI() {
     syncPillDrawerSize();
   };
 
-  $("#btn-confirm-yes").onclick = async () => {
-    const cid = state.pendingConfirmId;
-    state.pendingConfirmId = null;
-    $("#pill-confirm").classList.add("hidden");
-    syncPillDrawerSize();
-    await api("/api/agent/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirm_id: cid, approved: true }),
-    });
-  };
-  $("#btn-confirm-no").onclick = async () => {
-    const cid = state.pendingConfirmId;
-    state.pendingConfirmId = null;
-    $("#pill-confirm").classList.add("hidden");
-    syncPillDrawerSize();
-    await api("/api/agent/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirm_id: cid, approved: false }),
-    });
-  };
+  $("#btn-confirm-yes").onclick = () => confirmAnswer(true);
+  $("#btn-confirm-no").onclick = () => confirmAnswer(false);
 
   $$(".swatch").forEach((sw) => { sw.onclick = () => setAccent(sw.dataset.color); });
 
@@ -669,11 +779,16 @@ function wireUI() {
     await saveConfigPatch({
       name: $("#cfg-name").value.trim() || "Mimi",
       accent_color: $(".swatch.active")?.dataset.color || "#2563EB",
+      provider_mode: $("#cfg-provider").value,
       llm_model: $("#cfg-model").value,
       deep_model: $("#cfg-deep-model").value,
       vision_model: $("#cfg-vision-model").value,
       hotkey_key: $("#cfg-hotkey-key").value,
       confirm_mode: $("#cfg-confirm").value,
+      persona: $("#cfg-persona").value,
+      persona_custom: $("#cfg-persona-custom").value,
+      proactive: $("#cfg-proactive").value,
+      proactive_speak: $("#cfg-proactive-speak").checked,
       kokoro_voice: $("#cfg-voice").value,
       speech_speed: parseFloat($("#cfg-speed").value),
       stt_engine: $("#cfg-stt").value,
@@ -799,4 +914,7 @@ function wireUI() {
   connectEvents();
   await refreshStatus();
 })();
+
+
+
 

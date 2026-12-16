@@ -1,0 +1,27 @@
+/* Mimi site additions. Motion uses Astryx token values with safe fallbacks:
+   fast 175ms, fast-max 230ms, medium 410ms, ease cubic-bezier(0.24, 1, 0.4, 1). */
+.morph-stage {
+  animation: mimiMorph var(--duration-medium, 0.41s) var(--ease-move, cubic-bezier(0.24, 1, 0.4, 1));
+}
+@keyframes mimiMorph {
+  from { opacity: 0; transform: scale(0.97) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.orb-float {
+  animation: mimiFloat 5s ease-in-out infinite;
+}
+@keyframes mimiFloat {
+  0%, 100% { transform: translateY(-3px); }
+  50% { transform: translateY(3px); }
+}
+.codeblock {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .morph-stage, .orb-float { animation: none; }
+}

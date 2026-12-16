@@ -1,6 +1,7 @@
 # alex-setup.ps1
-# Builds the "Alex" local-first advisor environment on D: (reusing local models/tools from E:\Repo\shared).
-# Uses local Ollama (zero cloud spend) instead of OpenRouter, and Kokoro fp32 (fast on non-VNNI CPUs).
+# Builds the "Alex" local-first advisor environment on D: (reusing a local shared
+# models folder when you pass -SharedRoot, otherwise downloading the voice files).
+# Uses local Ollama and Kokoro fp32 (fast on non-VNNI CPUs).
 #
 # Run from PowerShell:
 #   powershell -ExecutionPolicy Bypass -File "D:\Alex\alex-setup.ps1"
@@ -10,10 +11,11 @@
 
 param(
     [string]$Root = 'D:\Alex',
-    [string]$SharedRoot = 'E:\Repo\shared',
+    [string]$SharedRoot = '',
     [switch]$WithWhisper,
     [switch]$WithE5
 )
+if (-not $SharedRoot) { $SharedRoot = Join-Path $Root 'shared' }
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -54,8 +56,8 @@ if ($WithWhisper) { $pkgs += 'faster-whisper' }
 uv pip install --python $py @pkgs
 if ($LASTEXITCODE -ne 0) { Fail 'Package install failed.' }
 
-# ---------------------------------------------------------------- 3. Kokoro voice files (reuse E: first)
-Step 3 'Kokoro voice model (reusing E:\Repo\shared if available)'
+# ---------------------------------------------------------------- 3. Kokoro voice files (reuse shared folder first when present)
+Step 3 'Kokoro voice model (reusing the shared folder if available)'
 function Copy-Or-Download($localSrc, $url, $dest, $minBytes) {
     $name = Split-Path $dest -Leaf
     if ((Test-Path $dest) -and ((Get-Item $dest).Length -ge $minBytes)) { Write-Host "  already have $name"; return }

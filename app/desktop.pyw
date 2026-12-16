@@ -1,4 +1,4 @@
-﻿"""desktop.pyw -- Mimi Desktop Shell, Top-Center Dynamic Orb Pill, Tray & Hex-style Hotkey.
+"""desktop.pyw -- Mimi Desktop Shell, Top-Center Dynamic Orb Pill, Tray & Hex-style Hotkey.
 
 - Minimizing or Closing morphs cleanly to the Top-Center Dynamic Orb Pill (not gone!).
 - Giving an action command auto-minimizes Studio to the Top-Center Pill while Mimi's
@@ -24,7 +24,9 @@ for p in (str(APP_DIR), str(ROOT_DIR)):
 
 MIMI_ROOT = pathlib.Path(os.environ.setdefault("MIMI_ROOT", os.environ.get("ALEX_ROOT") or str(ROOT_DIR if (ROOT_DIR / "config").exists() else pathlib.Path(r"D:\Mimi"))))
 os.environ.setdefault("ALEX_ROOT", str(MIMI_ROOT))
-os.environ.setdefault("OLLAMA_MODELS", r"E:\Repo\shared\models\ollama")
+_shared = os.environ.get("SEMA_SHARED", "").strip()
+if _shared:
+    os.environ.setdefault("OLLAMA_MODELS", str(pathlib.Path(_shared) / "models" / "ollama"))
 
 LOG_FILE = MIMI_ROOT / "logs" / "desktop.log"
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -118,6 +120,73 @@ ORB_W, ORB_H = 300, 200
 TRAY_W = 400
 
 
+def _orb_scale() -> float:
+    """Orb/window scale from the logical screen size (1.0 at 1080p, ~0.67 at 720p)."""
+    sw, sh = _screen_size()
+    return max(0.45, min(1.0, min(sw, sh) / 1080.0))
+
+
+_ANIM_TOKEN = 0
+
+
+def _animate_window_to(w: int, h: int, x: int, y: int, dur: float = 0.23) -> None:
+    """Smoothly morph the window to a new size/position (Astryx ease-move).
+
+   pywebview resizes are instant, so we interpolate in a thread with the
+    Astryx standard easing (decelerate, no overshoot). A token guards against
+    overlapping morphs stomping each other.
+    """
+    global _ANIM_TOKEN
+    if _WIN is None:
+        return
+    _ANIM_TOKEN += 1
+    tok = _ANIM_TOKEN
+    try:
+        w0, h0, x0, y0 = int(_WIN.width), int(_WIN.height), int(_WIN.x), int(_WIN.y)
+    except Exception:
+        _WIN.resize(w, h)
+        _WIN.move(x, y)
+        return
+    if (w0, h0, x0, y0) == (w, h, x, y):
+        return
+    ease = server.overlay_canvas.EASE_STANDARD
+
+    def _steps() -> None:
+        t0 = time.time()
+        while True:
+            if tok != _ANIM_TOKEN:
+                return
+            p = (time.time() - t0) / dur
+            if p >= 1.0:
+                break
+            e = ease(p)
+            try:
+                _WIN.resize(int(w0 + (w - w0) * e), int(h0 + (h - h0) * e))
+                _WIN.move(int(x0 + (x - x0) * e), int(y0 + (y - y0) * e))
+            except Exception:
+                return
+            time.sleep(0.016)
+        if tok == _ANIM_TOKEN:
+            try:
+                _WIN.resize(w, h)
+                _WIN.move(x, y)
+            except Exception:
+                pass
+
+    threading.Thread(target=_steps, daemon=True).start()
+
+
+def _mode_size(mode: str) -> tuple[int, int]:
+    """Adaptive window size per mode, always fitting the current screen."""
+    sw, sh = _screen_size()
+    s = _orb_scale()
+    if mode == "orb":
+        return max(150, int(ORB_W * s)), max(115, int(ORB_H * s))
+    if mode == "pill":
+        return max(320, min(440, int(TRAY_W * (0.8 + 0.2 * s)))), 112
+    return max(560, min(880, sw - 48)), max(420, min(620, sh - 48))
+
+
 class MimiWindowAPI:
     def __init__(self) -> None:
         self._mode = "studio"
@@ -134,12 +203,40 @@ class MimiWindowAPI:
             return {"ok": False}
         sw, _ = _screen_size()
         w = max(340, min(560, int(width)))
-        h = max(104, min(460, int(height)))
+        h = max(104, min(580, int(height)))
         self._pill_h = h
         x = max(12, (sw - w) // 2)
-        _WIN.resize(w, h)
-        _WIN.move(x, 6)
+        _animate_window_to(w, h, x, 6, 0.23)
         _apply_dwm_round()
+        return {"w": w, "h": h}
+
+    def show_confirm_balloon(self, width: int = 440, height: int = 340) -> dict:
+        """Atomically morph to pill and grow so the confirm balloon fits in view."""
+        if _WIN is None:
+            return {"ok": False}
+        self._mode = "pill"
+        sw, _ = _screen_size()
+        w = max(340, min(560, int(width)))
+        h = max(210, min(580, int(height)))
+        self._pill_h = h
+        x = max(12, (sw - w) // 2)
+        _WIN.on_top = True
+        _WIN.show()
+        _animate_window_to(w, h, x, 6, 0.23)
+        _apply_dwm_round()
+        _log(f"confirm balloon target={w}x{h}@{x},6")
+        server.emit_event("WINDOW", "pill", state="idle", meta={"window_mode": "pill"})
+        return {"ok": True, "w": w, "h": h, "mode": "pill"}
+
+    def resize_orb(self, width: int, height: int) -> dict:
+        """Morph the floating orb window into a wider capsule (and back) while Mimi works."""
+        if _WIN is None or self._mode != "orb":
+            return {"ok": False}
+        sw, _ = _screen_size()
+        s = _orb_scale()
+        w = max(int(120 * s), min(int(520 * s), int(width)))
+        h = max(int(90 * s), min(int(260 * s), int(height)))
+        _animate_window_to(w, h, max(12, (sw - w) // 2), 6, 0.23)
         return {"w": w, "h": h}
 
     def show_window(self, mode: str | None = None) -> dict:
@@ -168,23 +265,21 @@ class MimiWindowAPI:
         self._mode = mode
         sw, sh = _screen_size()
         if mode in ("orb", "pill"):
-            w, h = (ORB_W, ORB_H) if mode == "orb" else (TRAY_W, 112)
+            w, h = _mode_size(mode)
             self._pill_h = h
             x = max(12, (sw - w) // 2)
             y = 6
             _WIN.on_top = True
-            _WIN.resize(w, h)
-            _WIN.move(x, y)
             _WIN.show()
+            _animate_window_to(w, h, x, y, 0.41)
         else:
-            w, h = 880, 620
+            w, h = _mode_size("studio")
             x = max(20, (sw - w) // 2)
             y = max(20, (sh - h) // 2)
             cfg = server.load_config()
             _WIN.on_top = bool(cfg.get("always_on_top", True))
-            _WIN.resize(w, h)
-            _WIN.move(x, y)
             _WIN.show()
+            _animate_window_to(w, h, x, y, 0.41)
         self._visible = True
         _apply_dwm_round()
         _log(f"mode={mode} target={w}x{h}@{x},{y}")
@@ -395,7 +490,7 @@ def main() -> None:
         sw, sh = _screen_size()
         wm = cfg.get("window_mode")
         mode = "orb" if wm in ("pill", "hud", "orb") else "studio"
-        w, h = (ORB_W, ORB_H) if mode == "orb" else (880, 620)
+        w, h = _mode_size(mode)
         x = max(12, (sw - w) // 2)
         y = 6 if mode == "orb" else max(20, (sh - h) // 2)
         api._mode = mode
@@ -426,6 +521,11 @@ def main() -> None:
 
         win.events.closing += _on_closing
         win.events.shown += _apply_dwm_round
+        try:
+            win.events.before_show += _apply_dwm_round
+            win.events.loaded += _apply_dwm_round
+        except Exception:
+            pass
         threading.Thread(target=_start_tray, args=(api,), daemon=True).start()
         threading.Thread(target=_hotkey_loop, args=(api,), daemon=True).start()
         threading.Thread(target=_power_monitor_loop, daemon=True).start()
@@ -448,6 +548,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
