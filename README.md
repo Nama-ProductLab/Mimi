@@ -13,6 +13,8 @@
   <img src="https://img.shields.io/badge/Protocol-MCP%20%2B%20OpenAI%20API-7C3AED?style=for-the-badge" alt="MCP + OpenAI" />
 </p>
 
+**[Live page: nama-productlab.github.io/Mimi](https://nama-productlab.github.io/Mimi/)** — interactive demo, overlay playground, and brain toggle
+
 **[Highlights](#highlights)** · **[Architecture](#architecture)** · **[Memory & Sleep](#layered--sleeping-memory)** · **[Quickstart](#quickstart-windows)** · **[CLI & MCP](#cli-mcp--ide-integration)** · **[Terms](#terms--license)**
 
 </div>
